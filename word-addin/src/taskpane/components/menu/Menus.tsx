@@ -1,6 +1,7 @@
 import * as React from "react";
+import { FiChevronRight, FiEdit3, FiLayers, FiSearch, FiUploadCloud } from "react-icons/fi";
 
-/** Vues accessibles depuis le menu ("" = accueil : tuiles). */
+/** Vues accessibles depuis le menu ("" = accueil : choix de l'outil). */
 export type Page = "" | "analyzer" | "generateurContract" | "templateLibrary" | "templateImport";
 
 interface MenusProps {
@@ -8,50 +9,60 @@ interface MenusProps {
   setCurrentPage: (page: Page) => void;
 }
 
-const ITEMS: { page: Exclude<Page, "">; label: string; description: string; icon: string }[] = [
+const ITEMS: { page: Exclude<Page, "">; label: string; description: string; icon: React.ReactNode }[] = [
   {
     page: "analyzer",
     label: "Analyser un contrat",
     description: "Détecter et surligner les clauses à risque du document ouvert.",
-    icon: "🔍",
+    icon: <FiSearch />,
   },
   {
     page: "generateurContract",
-    label: "Créer un contrat",
+    label: "Créer un contrat de zéro",
     description: "Faire rédiger un contrat par l'IA à partir de votre besoin.",
-    icon: "📝",
+    icon: <FiEdit3 />,
   },
   {
     page: "templateLibrary",
-    label: "Mes modèles",
+    label: "Créer un contrat depuis un modèle",
     description: "Insérer un de vos modèles de contrat et remplir ses champs.",
-    icon: "📚",
+    icon: <FiLayers />,
   },
   {
     page: "templateImport",
     label: "Importer un modèle",
     description: "Transformer le document ouvert en modèle réutilisable.",
-    icon: "📥",
+    icon: <FiUploadCloud />,
   },
 ];
 
 /**
- * Menu principal : grandes tuiles sur l'accueil, puis barre compacte
- * (retour à l'accueil + nom de l'outil ouvert) une fois une vue ouverte.
+ * Menu principal. Accueil (juste après la connexion) : une seule question et
+ * une ligne par outil, sans texte d'explication (il reste en info-bulle).
+ * Une fois un outil ouvert : barre compacte, retour à l'accueil + nom de l'outil.
  */
 export const Menus = ({ currentPage, setCurrentPage }: MenusProps) => {
   if (currentPage === "") {
     return (
-      <nav className="lj-menu-tiles" aria-label="Outils Lumen Juris">
-        {ITEMS.map((item) => (
-          <button key={item.page} type="button" className="lj-menu-tile" onClick={() => setCurrentPage(item.page)}>
-            <span className="lj-menu-tile-icon" aria-hidden="true">{item.icon}</span>
-            <div>
-              <strong>{item.label}</strong>
-              <span>{item.description}</span>
-            </div>
-          </button>
-        ))}
+      <nav className="lj-home" aria-label="Outils Lumen Juris">
+        <h2 className="lj-home-title">Que souhaitez-vous faire ?</h2>
+        <div className="lj-home-list">
+          {ITEMS.map((item) => (
+            <button
+              key={item.page}
+              type="button"
+              className="lj-home-item"
+              title={item.description}
+              onClick={() => setCurrentPage(item.page)}
+            >
+              <span className="lj-home-icon" aria-hidden="true">
+                {item.icon}
+              </span>
+              <span className="lj-home-label">{item.label}</span>
+              <FiChevronRight className="lj-home-chevron" aria-hidden="true" />
+            </button>
+          ))}
+        </div>
       </nav>
     );
   }
