@@ -1,5 +1,5 @@
 import { ClauseRisk } from "./types";
-/* global Word, Office, OfficeExtension */
+/* global Word, Office, OfficeExtension, btoa */
 
 /**
  * Intégration document Word : lecture du texte, surlignage des clauses à
@@ -40,7 +40,9 @@ const isWeb = (): boolean => {
 
 const highlightFor = (riskScore: number): string => {
   if (isWeb()) return riskScore >= 4 ? "#FCA5A5" : riskScore >= 3 ? "#FDBA74" : "#FDE68A";
-  return riskScore >= 4 ? "pink" : riskScore >= 3 ? "yellow" : "turquoise";
+  // « pink » de la palette Word est un magenta qui tire sur le violet : le
+  // risque élevé est en rouge, comme les pastilles du volet.
+  return riskScore >= 4 ? "red" : riskScore >= 3 ? "yellow" : "turquoise";
 };
 
 const supportsTracking = (): boolean =>
@@ -56,6 +58,66 @@ export async function getDocumentText(): Promise<string> {
     text = body.text;
   });
   return text;
+}
+
+/* ------------------------- Document complet (fichier .docx) ------------------------- */
+
+/** Nom du document ouvert, sans dossier ; « Document Word.docx » s'il n'a jamais été enregistré. */
+export function getDocumentFilename(): string {
+  let name = "";
+  try {
+    const url = Office.context.document.url || "";
+    name = decodeURIComponent(url.split(/[\\/]/).pop() || "").split("?")[0];
+  } catch {
+    /* document non enregistré */
+  }
+  if (!name) return "Document Word.docx";
+  return /\.docx$/i.test(name) ? name : `${name.replace(/\.[^.]+$/, "")}.docx`;
+}
+
+/** Octets → base64, par blocs (String.fromCharCode refuse les très longues listes). */
+function bytesToBase64(slices: number[][]): string {
+  let binary = "";
+  for (const slice of slices) {
+    for (let i = 0; i < slice.length; i += 8192) {
+      binary += String.fromCharCode.apply(null, slice.slice(i, i + 8192));
+    }
+  }
+  return btoa(binary);
+}
+
+/**
+ * Le document ouvert, au format .docx encodé en base64 — pour l'importer comme
+ * modèle exactement comme un fichier déposé sur la plateforme.
+ */
+export function getDocumentAsDocxBase64(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    Office.context.document.getFileAsync(Office.FileType.Compressed, { sliceSize: 262144 }, (result) => {
+      if (result.status !== Office.AsyncResultStatus.Succeeded) {
+        reject(new Error(result.error?.message || "Lecture du document impossible."));
+        return;
+      }
+      const file = result.value;
+      const slices: number[][] = [];
+      const readSlice = (index: number) => {
+        file.getSliceAsync(index, (sliceResult) => {
+          if (sliceResult.status !== Office.AsyncResultStatus.Succeeded) {
+            file.closeAsync();
+            reject(new Error(sliceResult.error?.message || "Lecture du document impossible."));
+            return;
+          }
+          slices.push(sliceResult.value.data as number[]);
+          if (index + 1 < file.sliceCount) {
+            readSlice(index + 1);
+          } else {
+            file.closeAsync();
+            resolve(bytesToBase64(slices));
+          }
+        });
+      };
+      readSlice(0);
+    });
+  });
 }
 
 /* ------------------------- Construction des recherches ------------------------- */

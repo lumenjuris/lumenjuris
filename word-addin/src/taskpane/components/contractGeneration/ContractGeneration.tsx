@@ -38,6 +38,7 @@ const EXEMPLES = [
 const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
   const [step, setStep] = React.useState<Step>("title");
   const [title, setTitle] = React.useState("");
+  const [brief, setBrief] = React.useState("");
   const [includeRgpd, setIncludeRgpd] = React.useState(true);
   const [questions, setQuestions] = React.useState<WizardQuestion[]>([]);
   const [answers, setAnswers] = React.useState<Record<string, string>>({});
@@ -98,7 +99,7 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
               questions.map((q) => ({ question: q.question, answer: finalAnswers[q.id] ?? "" })),
               includeRgpd
             )
-          : await generateContractDraftFromBrief(title.trim(), title.trim(), includeRgpd);
+          : await generateContractDraftFromBrief(title.trim(), brief.trim() || title.trim(), includeRgpd);
       if (opId.current !== id) return;
       setDraft(result);
       setStep("fill");
@@ -140,6 +141,7 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
     opId.current += 1;
     setStep("title");
     setTitle("");
+    setBrief("");
     setQuestions([]);
     setAnswers({});
     setIdx(0);
@@ -180,6 +182,18 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
           ))}
         </div>
 
+        <label className="lj-label" htmlFor="lj-gen-brief">
+          Précisions (facultatif)
+        </label>
+        <textarea
+          id="lj-gen-brief"
+          className="lj-textarea"
+          rows={3}
+          value={brief}
+          onChange={(e) => setBrief(e.target.value)}
+          placeholder="Ex : mission de 6 mois, facturation mensuelle, clause de non-sollicitation."
+        />
+
         <label className="lj-gen-check">
           <input type="checkbox" checked={includeRgpd} onChange={(e) => setIncludeRgpd(e.target.checked)} />
           Inclure un article RGPD (protection des données personnelles)
@@ -188,7 +202,7 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
         <button type="button" className="lj-choice" disabled={!canStart} onClick={() => void generate("title")}>
           <span>
             <strong>Générer maintenant</strong>
-            <small>Rédigé tout de suite, à compléter ensuite.</small>
+            <small>Rédigé tout de suite à partir de l'intitulé et de vos précisions.</small>
           </span>
           <span aria-hidden="true">›</span>
         </button>
@@ -257,8 +271,8 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
       <h3>Contrat inséré</h3>
       <StatusMessage status={status} />
       <p className="lj-muted" style={{ margin: "8px 0 10px" }}>
-        Relisez le contrat dans le document : vous pouvez ensuite l'analyser depuis l'onglet « Analyser un
-        contrat ».
+        Relisez le contrat dans le document. Vous pouvez ensuite l'analyser (« Analyser un contrat ») ou en faire
+        un modèle réutilisable (« Importer un modèle »).
       </p>
       <button type="button" className="lj-btn-brand" onClick={restart}>
         Créer un autre contrat

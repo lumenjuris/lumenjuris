@@ -66,13 +66,20 @@ export const clearToken = (): void => localStorage.removeItem(TOKEN_KEY);
 
 
 
-async function post<T>(endpoint: string, body: unknown): Promise<T> {
+type Method = "GET" | "POST" | "PUT" | "DELETE";
+
+export async function request<T>(method: Method, endpoint: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json", ...CLIENT_SOURCE_HEADER };
   // Toutes les routes métier exigent l'authentification en production :
   // le Bearer est envoyé dès qu'une session existe (login obligatoire côté UI).
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
-  const send = () => fetch(`${PROXY_BASE}${endpoint}`, { method: "POST", headers, body: JSON.stringify(body) });
+  const send = () =>
+    fetch(`${PROXY_BASE}${endpoint}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
   let response: Response;
   try {
     response = await send();
@@ -103,14 +110,21 @@ async function post<T>(endpoint: string, body: unknown): Promise<T> {
     const text = await response.text().catch(() => "");
     let message = "";
     try {
-      message = (JSON.parse(text) as { message?: string }).message || "";
+      // Le relais répond { message }, le moteur Python { detail }.
+      const data = JSON.parse(text) as { message?: unknown; detail?: unknown };
+      if (typeof data.message === "string") message = data.message;
+      else if (typeof data.detail === "string") message = data.detail;
     } catch {
       /* réponse non JSON */
     }
-    throw new Error(message || `${endpoint} → ${response.status} ${text.slice(0, 200)}`);
+    throw new Error(message || `Le service a répondu par une erreur (${response.status}). Réessayez dans un instant.`);
   }
+  if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
+
+const post = <T,>(endpoint: string, body: unknown): Promise<T> => request<T>("POST", endpoint, body);
+const get = <T,>(endpoint: string): Promise<T> => request<T>("GET", endpoint);
 
 
 
@@ -205,6 +219,8 @@ export async function analyzeContract(content: string, context: AnalysisContext)
   const data = await post<{ success: boolean; clauses: ClauseRisk[] }>("/api/analyzer/analyze-contract", {
     content,
     context,
+    // Analyse par parties en parallèle côté relais : nettement plus rapide sur un long contrat.
+    fast: true,
   });
   return (data.clauses ?? []).map((clause, i) => ({
     ...clause,
@@ -284,20 +300,24 @@ export async function fetchJurisprudence(clause: ClauseRisk): Promise<Jurisprude
     context: buildJurisprudenceContext(clause),
   });
   if (!Array.isArray(data)) return [];
-  return data.map((item: Record<string, unknown>, i) => ({
-    id: (item.url as string) || `case-${i}`,
-    title: (item.title as string) || "",
-    url: (item.url as string) || "",
-    summary: (item.summary as string) || "",
-    court: (item.court as string) || "",
-    year: item.year as number | undefined,
-    relevanceScore: (item.relevanceScore as number) || 0.8,
-    citation: item.citation as string | undefined,
-    date: item.date as string | undefined,
-    keyPrinciples: item.keyPrinciples as string[] | undefined,
-    litige: item.litige as string | undefined,
-    resultat: item.resultat as string | undefined,
-  }));
+  const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+  return data
+    .map((item: Record<string, unknown>, i) => ({
+      id: text(item.url) || `case-${i}`,
+      title: text(item.title),
+      url: text(item.url),
+      summary: text(item.summary),
+      court: text(item.court),
+      year: Number(item.year) || undefined,
+      relevanceScore: (item.relevanceScore as number) || 0.8,
+      citation: text(item.citation) || undefined,
+      date: text(item.date) || undefined,
+      keyPrinciples: item.keyPrinciples as string[] | undefined,
+      litige: text(item.litige) || undefined,
+      resultat: text(item.resultat) || undefined,
+      solution: text(item.solution) || undefined,
+    }))
+    .filter((c) => c.title || c.url);
 }
 
 /* ------------------- Détail clause & question (proxy /api/assistant) ------------------- */

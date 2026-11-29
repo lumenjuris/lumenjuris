@@ -187,7 +187,8 @@
             margin: 12px 0 4px;
         }
 
-        a { color: var(--lj-blue); }
+        /* :visited explicite : sans lui, un lien déjà ouvert passe au violet du navigateur. */
+        a, a:visited { color: var(--lj-blue); }
 
         .lj-input, .lj-textarea {
             width: 100%;
@@ -370,6 +371,33 @@
             animation: lj-spin 0.8s linear infinite;
         }
         @keyframes lj-spin { to { transform: rotate(360deg); } }
+
+        /* ---- Barre d'outil ouverte : retour à l'accueil + nom de l'outil ---- */
+        .lj-menu-back { flex: 0 0 auto; padding-left: 10px; padding-right: 10px; }
+        .lj-menu-current { cursor: default; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+        /* ---- Modèles (bibliothèque + import) ---- */
+        .lj-tpl-item { border: 1px solid var(--lj-line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+        .lj-tpl-item strong { display: block; font-size: 12.5px; color: var(--lj-brand); overflow-wrap: anywhere; }
+        .lj-tpl-item small { display: block; margin-top: 2px; font-size: 11px; color: #64748b; }
+        .lj-tpl-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+        .lj-btn-brand.lj-tpl-use { width: auto; height: 30px; margin-top: 0; padding: 0 14px; }
+        .lj-tpl-fields { margin: 8px 0 10px; max-height: 300px; overflow-y: auto; }
+        .lj-tpl-field { display: flex; align-items: flex-start; gap: 8px; padding: 7px 2px; border-bottom: 1px solid var(--lj-line); cursor: pointer; }
+        .lj-tpl-field:last-child { border-bottom: none; }
+        .lj-tpl-field input { margin-top: 2px; }
+        .lj-tpl-field strong { display: block; font-size: 12.5px; }
+        .lj-tpl-field small { display: block; font-size: 11px; color: #64748b; overflow-wrap: anywhere; }
+
+        /* ---- Jurisprudence : une carte par décision ---- */
+        .lj-case { border: 1px solid var(--lj-line); border-radius: 10px; padding: 9px 11px; margin-top: 8px; }
+        .lj-case-title { font-weight: 600; font-size: 12.5px; line-height: 1.4; }
+        .lj-case-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 6px; font-size: 11px; color: #64748b; }
+        .lj-case-solution { padding: 1px 8px; border-radius: 999px; background: var(--lj-brand-bg); color: var(--lj-brand); font-weight: 600; }
+        .lj-case p { margin: 4px 0 0; font-size: 12px; line-height: 1.45; }
+        .lj-case a { display: inline-block; margin-top: 7px; font-size: 12px; font-weight: 600; color: var(--lj-brand); text-decoration: none; }
+        .lj-case a:visited { color: var(--lj-brand); }
+        .lj-case a:hover { text-decoration: underline; }
     </style>
 </head>
 

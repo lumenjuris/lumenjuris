@@ -61,6 +61,50 @@ export interface JurisprudenceCase {
   date?: string;
   litige?: string;
   resultat?: string;
+  /** Sens de la décision (« Rejet », « Cassation »…). */
+  solution?: string;
+}
+
+/* ---------------- Modèles de contrat (= Generateur.tsx de la plateforme) ---------------- */
+
+export interface TemplateClause {
+  id: string;
+  title: string;
+  /** Texte de la clause ; les champs y figurent sous la forme <<NOM|texte d'origine>>. */
+  content: string;
+  variables: string[];
+}
+
+export interface TemplateSection {
+  title: string;
+  clauses: TemplateClause[];
+}
+
+export interface TemplateStructure {
+  sections: TemplateSection[];
+  detectedVariables: string[];
+  variableDefs?: { name: string; label: string; type: string }[];
+  rawText?: string;
+}
+
+/** Modèle enregistré dans la bibliothèque de l'utilisateur. */
+export interface TemplateMeta {
+  id: string;
+  name: string;
+  contractType: string | null;
+  sourceFilename: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Champ repéré dans un modèle importé. */
+export interface TemplateField {
+  name: string;
+  label: string;
+  /** Texte d'origine du document à cet emplacement (ex. « Alpha Conseil SAS »). */
+  original: string;
+  occurrences: number;
 }
 
 /** Contexte d'analyse (= AnalysisContext plateforme). */

@@ -29,6 +29,7 @@ const Analyzer: React.FC<Props> = ({ onSessionExpired }) => {
   const [missingIds, setMissingIds] = React.useState<string[]>([]);
   const [appliedIds, setAppliedIds] = React.useState<string[]>([]);
   const [selected, setSelected] = React.useState<ClauseRisk | null>(null);
+  const [analysisContext, setAnalysisContext] = React.useState<AnalysisContext | undefined>(undefined);
 
   // Lecture du document à l'ouverture, pour pré-remplir le formulaire (IA).
   React.useEffect(() => {
@@ -54,6 +55,7 @@ const Analyzer: React.FC<Props> = ({ onSessionExpired }) => {
       return;
     }
 
+    setAnalysisContext(context);
     setScreen("results");
     setAnalyzing(true);
     setSelected(null);
@@ -104,6 +106,7 @@ const Analyzer: React.FC<Props> = ({ onSessionExpired }) => {
     return (
       <ClauseDetail
         clause={selected}
+        context={analysisContext}
         onClose={() => setSelected(null)}
         onApplied={(id) => setAppliedIds((prev) => (prev.includes(id) ? prev : [...prev, id]))}
       />

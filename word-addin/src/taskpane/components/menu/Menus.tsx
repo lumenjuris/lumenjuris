@@ -1,7 +1,7 @@
 import * as React from "react";
 
 /** Vues accessibles depuis le menu ("" = accueil : tuiles). */
-export type Page = "" | "analyzer" | "generateurContract";
+export type Page = "" | "analyzer" | "generateurContract" | "templateLibrary" | "templateImport";
 
 interface MenusProps {
   currentPage: Page;
@@ -18,14 +18,26 @@ const ITEMS: { page: Exclude<Page, "">; label: string; description: string; icon
   {
     page: "generateurContract",
     label: "Créer un contrat",
-    description: "Générer un contrat à partir de vos modèles.",
+    description: "Faire rédiger un contrat par l'IA à partir de votre besoin.",
     icon: "📝",
+  },
+  {
+    page: "templateLibrary",
+    label: "Mes modèles",
+    description: "Insérer un de vos modèles de contrat et remplir ses champs.",
+    icon: "📚",
+  },
+  {
+    page: "templateImport",
+    label: "Importer un modèle",
+    description: "Transformer le document ouvert en modèle réutilisable.",
+    icon: "📥",
   },
 ];
 
 /**
- * Menu principal : grandes tuiles sur l'accueil, puis barre d'onglets
- * compacte une fois une vue ouverte.
+ * Menu principal : grandes tuiles sur l'accueil, puis barre compacte
+ * (retour à l'accueil + nom de l'outil ouvert) une fois une vue ouverte.
  */
 export const Menus = ({ currentPage, setCurrentPage }: MenusProps) => {
   if (currentPage === "") {
@@ -44,16 +56,14 @@ export const Menus = ({ currentPage, setCurrentPage }: MenusProps) => {
     );
   }
 
+  const current = ITEMS.find((item) => item.page === currentPage);
+
   return (
-    <nav className="lj-menu-tabs" role="tablist" aria-label="Outils Lumen Juris">
-        <button
-          type="button"
-          role="tab"
-          className={`lj-menu-tab`}
-          onClick={() => setCurrentPage("")}
-        >
-          Retour
-        </button>
+    <nav className="lj-menu-tabs" aria-label="Outils Lumen Juris">
+      <button type="button" className="lj-menu-tab lj-menu-back" onClick={() => setCurrentPage("")}>
+        ‹ Accueil
+      </button>
+      {current && <span className="lj-menu-tab active lj-menu-current">{current.label}</span>}
     </nav>
   );
 };

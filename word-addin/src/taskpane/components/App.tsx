@@ -3,6 +3,8 @@ import LoginScreen from "./auth/LoginScreen";
 import { Menus, Page } from "./menu/Menus";
 import Analyzer from "./analyzer/Analyzer";
 import ContractGeneration from "./contractGeneration/ContractGeneration";
+import TemplateLibrary from "./templates/TemplateLibrary";
+import TemplateImport from "./templates/TemplateImport";
 import { Status } from "./common/StatusMessage";
 import { clearToken, getToken } from "../core/lumenService";
 
@@ -53,6 +55,12 @@ const App: React.FC = () => {
 
       {currentPage === "analyzer" && <Analyzer onSessionExpired={signOut} />}
       {currentPage === "generateurContract" && <ContractGeneration onSessionExpired={signOut} />}
+      {currentPage === "templateLibrary" && (
+        <TemplateLibrary onSessionExpired={signOut} onImport={() => setCurrentPage("templateImport")} />
+      )}
+      {currentPage === "templateImport" && (
+        <TemplateImport onSessionExpired={signOut} onOpenLibrary={() => setCurrentPage("templateLibrary")} />
+      )}
     </main>
   );
 };
