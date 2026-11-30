@@ -517,12 +517,21 @@ const VARIABLE_RE = /\{\{([a-zA-Z0-9_]+)\}\}/g;
 /** Tag du content control qui enveloppe un contrat inséré. */
 export const CONTRACT_TAG = "lumen-contract";
 
-/** Couleur de surlignage des champs restant à compléter (palette compatible desktop). */
-const PLACEHOLDER_HIGHLIGHT = "yellow";
+/** Tag du content control qui porte un champ du contrat : `lumen-var-<id>`. */
+const FIELD_TAG_PREFIX = "lumen-var-";
+/**
+ * Champ pas encore rempli : « [Libellé] » en gris-bleu, sans surlignage (le
+ * jaune sautait aux yeux). Le cadre du champ n'apparaît qu'au survol ou au clic.
+ */
+const PLACEHOLDER_COLOR = "#64748B";
+/** Champ rempli : couleur de texte ordinaire. */
+const FILLED_COLOR = "#000000";
 
 interface Segment {
   text: string;
-  /** Champ non rempli : affiché « [Libellé] » et surligné. */
+  /** Segment issu d'un champ {{id}} : il est ancré pour pouvoir être rempli ensuite. */
+  fieldId?: string;
+  /** Champ non rempli : affiché « [Libellé] ». */
   placeholder?: boolean;
 }
 
@@ -533,7 +542,7 @@ function toSegments(content: string, values: Record<string, string>, labels: Rec
   content.replace(VARIABLE_RE, (match, id: string, offset: number) => {
     if (offset > last) out.push({ text: content.slice(last, offset) });
     const value = (values[id] ?? "").trim();
-    out.push(value ? { text: value } : { text: `[${labels[id] ?? id}]`, placeholder: true });
+    out.push(value ? { text: value, fieldId: id } : { text: `[${labels[id] ?? id}]`, fieldId: id, placeholder: true });
     last = offset + match.length;
     return match;
   });
@@ -543,9 +552,10 @@ function toSegments(content: string, values: Record<string, string>, labels: Rec
 
 /**
  * Insère le contrat à la position du curseur : titre, articles (Titre 2) et
- * paragraphes. Les champs remplis sont substitués ; les champs vides restent
- * sous la forme « [Libellé] », surlignés en jaune pour être complétés dans Word.
- * Le tout est enveloppé dans un content control `lumen-contract`.
+ * paragraphes. Chaque champ est ancré dans un content control `lumen-var-<id>` :
+ * il peut ainsi être rempli plus tard depuis le volet (fillContractFields),
+ * partout où il apparaît. Les champs vides s'affichent « [Libellé] », en
+ * gris-bleu. Le tout est enveloppé dans un content control `lumen-contract`.
  */
 export async function insertContract(
   draft: { title: string; variables: { id: string; label: string }[]; sections: { heading?: string; content: string }[] },
@@ -566,8 +576,17 @@ export async function insertContract(
       segments.forEach((seg) => {
         if (!seg.text) return;
         const range = p.insertText(seg.text, Word.InsertLocation.end);
-        range.font.highlightColor = seg.placeholder ? PLACEHOLDER_HIGHLIGHT : null;
-        if (seg.placeholder) remaining += 1;
+        range.font.highlightColor = null;
+        if (seg.fieldId) {
+          const field = range.insertContentControl();
+          field.tag = `${FIELD_TAG_PREFIX}${seg.fieldId}`;
+          field.title = (labels[seg.fieldId] ?? seg.fieldId).slice(0, 60);
+          field.appearance = Word.ContentControlAppearance.boundingBox;
+          if (seg.placeholder) {
+            range.font.color = PLACEHOLDER_COLOR;
+            remaining += 1;
+          }
+        }
       });
       cursor = p;
       return p;
@@ -595,4 +614,54 @@ export async function insertContract(
   });
 
   return { remaining };
+}
+
+/**
+ * Remplit, dans le document, les champs d'un contrat déjà inséré : chaque
+ * valeur est écrite partout où son champ apparaît. Une valeur vide remet le
+ * repère « [Libellé] ». Renvoie le nombre de champs mis à jour et de ceux qui
+ * restent à compléter ; `found` vaut 0 si le contrat a été retiré du document.
+ */
+export async function fillContractFields(
+  variables: { id: string; label: string }[],
+  values: Record<string, string>
+): Promise<{ found: number; remaining: number }> {
+  let found = 0;
+  let remaining = 0;
+
+  await Word.run(async (context) => {
+    const groups = variables.map((variable) => {
+      const controls = context.document.contentControls.getByTag(`${FIELD_TAG_PREFIX}${variable.id}`);
+      controls.load("items");
+      return { variable, controls };
+    });
+    await context.sync();
+
+    groups.forEach(({ variable, controls }) => {
+      const value = (values[variable.id] ?? "").trim();
+      controls.items.forEach((control) => {
+        found += 1;
+        if (!value) remaining += 1;
+        const range = control.insertText(value || `[${variable.label}]`, Word.InsertLocation.replace);
+        range.font.color = value ? FILLED_COLOR : PLACEHOLDER_COLOR;
+        range.font.highlightColor = null;
+      });
+    });
+    await context.sync();
+  });
+
+  return { found, remaining };
+}
+
+/** Amène à l'écran, dans le document, la première occurrence d'un champ du contrat. */
+export async function showContractField(fieldId: string): Promise<void> {
+  await Word.run(async (context) => {
+    const controls = context.document.contentControls.getByTag(`${FIELD_TAG_PREFIX}${fieldId}`);
+    controls.load("items");
+    await context.sync();
+    if (controls.items.length > 0) {
+      controls.items[0].select();
+      await context.sync();
+    }
+  });
 }

@@ -10,7 +10,8 @@ import {
   generateContractDraftFromBrief,
   generateContractQuestions,
 } from "../../core/lumenService";
-import { insertContract } from "../../core/wordDocument";
+import { fillContractFields, insertContract } from "../../core/wordDocument";
+import PrefillPanel from "./PrefillPanel";
 
 /**
  * Parcours « Créer de zéro » de la plateforme (GenerateurHub → ScratchWizard),
@@ -44,6 +45,8 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
   const [answers, setAnswers] = React.useState<Record<string, string>>({});
   const [idx, setIdx] = React.useState(0);
   const [draft, setDraft] = React.useState<ContractDraft | null>(null);
+  // Valeurs des champs du contrat inséré (saisies ou préremplies).
+  const [values, setValues] = React.useState<Record<string, string>>({});
   const [inserting, setInserting] = React.useState(false);
   const [status, setStatus] = React.useState<Status | null>(null);
   // Écran d'où la rédaction a été lancée : on y revient en cas d'échec.
@@ -125,6 +128,15 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
           : await generateContractDraftFromBrief(title.trim(), brief.trim() || title.trim(), includeRgpd);
       if (opId.current !== id) return;
       setDraft(result);
+      setValues({});
+      // Le contrat est inséré dans le document dès qu'il est rédigé : on le
+      // lit tout de suite, et ses champs se complètent ensuite depuis le volet.
+      try {
+        await insertContract(result, {});
+        setStatus({ kind: "ok", text: "Contrat inséré dans le document. Complétez ses champs ci-dessous : ils se mettent à jour dans le texte." });
+      } catch (error) {
+        setStatus({ kind: "err", text: `Insertion impossible : ${error instanceof Error ? error.message : String(error)}` });
+      }
       setStep("fill");
     } catch (error) {
       if (opId.current !== id) return;
@@ -141,23 +153,31 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
     else void generate("asking", next);
   };
 
-  const handleInsert = async (values: Record<string, string>) => {
+  /** Écrit les valeurs saisies dans le contrat déjà inséré. */
+  const applyValues = async (next: Record<string, string>) => {
     if (!draft) return;
     setInserting(true);
-    setStatus(null);
     try {
-      const { remaining } = await insertContract(draft, values);
-      setStep("done");
+      const { found, remaining } = await fillContractFields(draft.variables, next);
       setStatus(
-        remaining > 0
-          ? { kind: "ok", text: `Contrat inséré. ${remaining} champ${remaining > 1 ? "s" : ""} à compléter, surligné${remaining > 1 ? "s" : ""} en jaune.` }
-          : { kind: "ok", text: "Contrat inséré dans le document." }
+        found === 0
+          ? { kind: "warn", text: "Le contrat n'est plus dans le document : ses champs ne peuvent pas être mis à jour." }
+          : remaining > 0
+            ? { kind: "ok", text: `Document mis à jour. ${remaining} emplacement${remaining > 1 ? "s" : ""} reste${remaining > 1 ? "nt" : ""} à compléter, repéré${remaining > 1 ? "s" : ""} entre crochets.` }
+            : { kind: "ok", text: "Document mis à jour : tous les champs sont remplis." }
       );
     } catch (error) {
-      setStatus({ kind: "err", text: `Insertion impossible : ${error instanceof Error ? error.message : String(error)}` });
+      setStatus({ kind: "err", text: `Mise à jour impossible : ${error instanceof Error ? error.message : String(error)}` });
     } finally {
       setInserting(false);
     }
+  };
+
+  /** Préremplissage : les valeurs trouvées vont dans le formulaire ET dans le document. */
+  const handlePrefill = (found: Record<string, string>) => {
+    const next = { ...values, ...found };
+    setValues(next);
+    void applyValues(next);
   };
 
   const restart = () => {
@@ -169,6 +189,7 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
     setAnswers({});
     setIdx(0);
     setDraft(null);
+    setValues({});
     setStatus(null);
   };
 
@@ -282,8 +303,22 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
   if (step === "fill" && draft) {
     return (
       <>
-        <VariablesForm draft={draft} inserting={inserting} onInsert={handleInsert} />
         <StatusMessage status={status} />
+        <PrefillPanel variables={draft.variables} onFill={handlePrefill} disabled={inserting} />
+        <VariablesForm
+          draft={draft}
+          inserting={inserting}
+          onInsert={(next) => void applyValues(next)}
+          values={values}
+          onValuesChange={setValues}
+          kicker="Contrat inséré"
+          submitLabel="Mettre à jour le document"
+          busyLabel="Mise à jour…"
+          help="Remplissez ce que vous savez : chaque champ est écrit dans le contrat, partout où il apparaît."
+        />
+        <button type="button" className="lj-logout" onClick={restart}>
+          Créer un autre contrat
+        </button>
       </>
     );
   }

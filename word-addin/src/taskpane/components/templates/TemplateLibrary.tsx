@@ -102,7 +102,7 @@ const TemplateLibrary: React.FC<Props> = ({ onSessionExpired, onImport }) => {
       setStep("done");
       setStatus(
         remaining > 0
-          ? { kind: "ok", text: `Contrat inséré. ${remaining} champ${remaining > 1 ? "s" : ""} à compléter, surligné${remaining > 1 ? "s" : ""} en jaune.` }
+          ? { kind: "ok", text: `Contrat inséré. ${remaining} champ${remaining > 1 ? "s" : ""} à compléter, repéré${remaining > 1 ? "s" : ""} entre crochets.` }
           : { kind: "ok", text: "Contrat inséré dans le document." }
       );
     } catch (error) {
