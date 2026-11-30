@@ -1,5 +1,5 @@
 import * as React from "react";
-import { FiChevronRight, FiEdit3, FiLayers, FiSearch, FiUploadCloud } from "react-icons/fi";
+import { FiChevronRight, FiEdit3, FiLayers, FiSearch } from "react-icons/fi";
 
 /** Vues accessibles depuis le menu ("" = accueil : choix de l'outil). */
 export type Page = "" | "analyzer" | "generateurContract" | "templateLibrary" | "templateImport";
@@ -28,13 +28,13 @@ const ITEMS: { page: Exclude<Page, "">; label: string; description: string; icon
     description: "Insérer un de vos modèles de contrat et remplir ses champs.",
     icon: <FiLayers />,
   },
-  {
-    page: "templateImport",
-    label: "Importer un modèle",
-    description: "Transformer le document ouvert en modèle réutilisable.",
-    icon: <FiUploadCloud />,
-  },
 ];
+
+/** Écrans atteints depuis un outil, sans entrée à eux sur l'accueil. */
+const SOUS_ECRANS: Partial<Record<Page, string>> = {
+  // L'import se lance depuis « Créer un contrat depuis un modèle ».
+  templateImport: "Importer un modèle",
+};
 
 /**
  * Menu principal. Accueil (juste après la connexion) : une seule question et
@@ -67,14 +67,15 @@ export const Menus = ({ currentPage, setCurrentPage }: MenusProps) => {
     );
   }
 
-  const current = ITEMS.find((item) => item.page === currentPage);
+  const item = ITEMS.find((entry) => entry.page === currentPage);
+  const current = item ? item.label : SOUS_ECRANS[currentPage];
 
   return (
     <nav className="lj-menu-tabs" aria-label="Outils Lumen Juris">
       <button type="button" className="lj-menu-tab lj-menu-back" onClick={() => setCurrentPage("")}>
         ‹ Accueil
       </button>
-      {current && <span className="lj-menu-tab active lj-menu-current">{current.label}</span>}
+      {current && <span className="lj-menu-tab active lj-menu-current">{current}</span>}
     </nav>
   );
 };

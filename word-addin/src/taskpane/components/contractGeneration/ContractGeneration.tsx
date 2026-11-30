@@ -53,6 +53,29 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
 
   const canStart = title.trim().length >= 3;
 
+  // Questions de cadrage demandées EN AVANCE, pendant que l'utilisateur finit
+  // de lire l'écran : la même demande à l'IA, simplement partie plus tôt. Au
+  // clic sur « Personnaliser davantage », elles sont souvent déjà là.
+  const questionsEnAvance = React.useRef<{ title: string; promise: Promise<WizardQuestion[]> } | null>(null);
+  const questionsFor = (wanted: string): Promise<WizardQuestion[]> => {
+    const kept = questionsEnAvance.current;
+    if (kept && kept.title === wanted) return kept.promise;
+    const promise = generateContractQuestions(wanted);
+    questionsEnAvance.current = { title: wanted, promise };
+    // Un échec n'est pas gardé : le clic refera la demande et affichera l'erreur.
+    promise.catch(() => {
+      if (questionsEnAvance.current && questionsEnAvance.current.promise === promise) questionsEnAvance.current = null;
+    });
+    return promise;
+  };
+  // Intitulé saisi et stable depuis une seconde : on lance la préparation.
+  React.useEffect(() => {
+    const wanted = title.trim();
+    if (step !== "title" || wanted.length < 12) return undefined;
+    const timer = setTimeout(() => void questionsFor(wanted).catch(() => {}), 1000);
+    return () => clearTimeout(timer);
+  }, [title, step]);
+
   /** Erreurs communes : session expirée, quota, IA indisponible. */
   const handleError = (error: unknown, fallback: string): void => {
     if (error instanceof AuthError) {
@@ -71,7 +94,7 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
     setStatus(null);
     setStep("loading");
     try {
-      const qs = await generateContractQuestions(title.trim());
+      const qs = await questionsFor(title.trim());
       if (opId.current !== id) return;
       setQuestions(qs);
       setAnswers({});
