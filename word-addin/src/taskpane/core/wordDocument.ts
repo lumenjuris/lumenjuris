@@ -658,12 +658,24 @@ export async function appendContractSections(
  * repère « [Libellé] ». Renvoie le nombre de champs mis à jour et de ceux qui
  * restent à compléter ; `found` vaut 0 si le contrat a été retiré du document.
  */
+/** Surlignage passager des champs qui viennent d'être remplis (vert pâle sur le web, vert sur Word bureau). */
+const flashColor = (): string => (isWeb() ? "#BBF7D0" : "BrightGreen");
+
+/** Durée pendant laquelle les champs remplis restent surlignés. */
+const FLASH_MS = 5000;
+
+/**
+ * @param flash Champs à faire ressortir : ceux qui viennent d'être remplis
+ *   sont surlignés quelques secondes et le document défile jusqu'au premier.
+ */
 export async function fillContractFields(
   variables: { id: string; label: string }[],
-  values: Record<string, string>
+  values: Record<string, string>,
+  flash: string[] = []
 ): Promise<{ found: number; remaining: number }> {
   let found = 0;
   let remaining = 0;
+  const lit: string[] = [];
 
   await Word.run(async (context) => {
     const groups = variables.map((variable) => {
@@ -673,20 +685,49 @@ export async function fillContractFields(
     });
     await context.sync();
 
+    let first: Word.Range | null = null;
     groups.forEach(({ variable, controls }) => {
       const value = (values[variable.id] ?? "").trim();
+      const shine = Boolean(value) && flash.indexOf(variable.id) !== -1;
+      if (shine && controls.items.length > 0) lit.push(variable.id);
       controls.items.forEach((control) => {
         found += 1;
         if (!value) remaining += 1;
         const range = control.insertText(value || `[${variable.label}]`, Word.InsertLocation.replace);
         range.font.color = value ? FILLED_COLOR : PLACEHOLDER_COLOR;
-        range.font.highlightColor = null;
+        range.font.highlightColor = shine ? flashColor() : null;
+        if (shine && !first) first = range;
       });
     });
+    // Montre où le remplissage a eu lieu, sans déplacer le curseur de saisie au-delà.
+    if (first) (first as Word.Range).select(Word.SelectionMode.start);
     await context.sync();
   });
 
+  if (lit.length > 0) {
+    setTimeout(() => {
+      void clearFieldHighlights(lit).catch(() => undefined);
+    }, FLASH_MS);
+  }
   return { found, remaining };
+}
+
+/** Retire le surlignage passager posé par fillContractFields. */
+async function clearFieldHighlights(ids: string[]): Promise<void> {
+  await Word.run(async (context) => {
+    const groups = ids.map((id) => {
+      const controls = context.document.contentControls.getByTag(`${FIELD_TAG_PREFIX}${id}`);
+      controls.load("items");
+      return controls;
+    });
+    await context.sync();
+    groups.forEach((controls) =>
+      controls.items.forEach((control) => {
+        control.getRange(Word.RangeLocation.content).font.highlightColor = null;
+      })
+    );
+    await context.sync();
+  });
 }
 
 /** Amène à l'écran, dans le document, la première occurrence d'un champ du contrat. */

@@ -50,14 +50,21 @@ const AnalysisForm: React.FC<Props> = ({ documentText, analyzing, status, onSubm
 
   const isEquitable = context.interestOrientation === "balanced";
 
-  // Détection IA au chargement pour pré-remplir le formulaire (comme la plateforme).
-  React.useEffect(() => {
-    if (!documentText || documentText.length < 100 || contextRestored.current) return undefined;
-    let active = true;
+  // Numéro de la dernière détection : une réponse plus ancienne est ignorée.
+  const detection = React.useRef(0);
+
+  /** L'IA lit le document et remplit les champs du formulaire (comme la plateforme). */
+  const prefill = React.useCallback(() => {
+    if (!documentText || documentText.length < 100) {
+      setError("Le document est trop court pour être reconnu.");
+      return;
+    }
+    const id = ++detection.current;
+    setError(null);
     setDetecting(true);
     detectContract(documentText)
       .then((ai) => {
-        if (!active) return;
+        if (detection.current !== id) return;
         setContext((prev) => ({
           ...prev,
           contractType: ai.contractType ?? prev.contractType,
@@ -71,13 +78,22 @@ const AnalysisForm: React.FC<Props> = ({ documentText, analyzing, status, onSubm
         }));
       })
       .catch(() => {
-        /* pré-remplissage best-effort */
+        if (detection.current === id) setError("Le préremplissage n'a pas abouti. Réessayez ou remplissez les champs.");
       })
-      .finally(() => active && setDetecting(false));
-    return () => {
-      active = false;
-    };
+      .finally(() => {
+        if (detection.current === id) setDetecting(false);
+      });
   }, [documentText]);
+
+  // Préremplissage automatique à l'ouverture d'un nouveau document.
+  React.useEffect(() => {
+    if (!documentText || documentText.length < 100 || contextRestored.current) return undefined;
+    prefill();
+    return () => {
+      detection.current += 1; // document changé : la réponse en cours ne vaut plus
+      setDetecting(false);
+    };
+  }, [documentText, prefill]);
 
   const handleSubmit = () => {
     // Seul le type de contrat (et la position si non équilibré) est requis :
@@ -102,7 +118,9 @@ const AnalysisForm: React.FC<Props> = ({ documentText, analyzing, status, onSubm
     <div className="lj-card">
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
         <h3 style={{ margin: 0 }}>Analyser ce contrat</h3>
-        {detecting && <span className="lj-muted">Pré-remplissage IA…</span>}
+        <button type="button" className="lj-btn secondary small" onClick={prefill} disabled={detecting || analyzing}>
+          {detecting ? "Préremplissage…" : "Préremplir les champs"}
+        </button>
       </div>
 
       <label className="lj-label">Type de contrat</label>
@@ -114,9 +132,7 @@ const AnalysisForm: React.FC<Props> = ({ documentText, analyzing, status, onSubm
         onChange={(e) => setContext({ ...context, contractType: e.target.value })}
       />
 
-      {isEquitable ? (
-        <div className="lj-status ok">⚖️ Contrat équilibré : la position contractuelle est neutre.</div>
-      ) : (
+      {!isEquitable && (
         <>
           <label className="lj-label">Votre position contractuelle</label>
           <label className="lj-radio">

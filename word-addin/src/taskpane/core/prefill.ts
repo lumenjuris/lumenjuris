@@ -217,32 +217,53 @@ export interface Societe {
 
 const chiffresDe = (texte: string): string => (texte ?? "").replace(/\D/g, "");
 
-/** Recherche une société par nom, SIREN ou SIRET. Un numéro doit correspondre exactement. */
-export async function chercherSociete(requete: string): Promise<{ societe: Societe; siret?: string } | null> {
+export interface SocieteTrouvee {
+  societe: Societe;
+  siret?: string;
+}
+
+/**
+ * Sociétés correspondant à un nom, un SIREN ou un SIRET (les plus pertinentes
+ * d'abord). `exact` : la requête est un numéro complet et la société lui
+ * correspond — aucun doute possible sur la société visée.
+ */
+export async function chercherSocietes(
+  requete: string,
+  max = 5
+): Promise<{ resultats: SocieteTrouvee[]; exact: boolean }> {
+  const vide = { resultats: [], exact: false };
   const q = requete.trim();
-  if (q.length < 2) return null;
+  if (q.length < 2) return vide;
   const chiffres = chiffresDe(q);
-  const parSiret = chiffres.length === 14;
+  const numero = chiffres === q.replace(/\s/g, "");
+  const parSiret = numero && chiffres.length === 14;
+  const parSiren = numero && chiffres.length === 9;
   const url =
     "https://recherche-entreprises.api.gouv.fr/search?q=" +
-    encodeURIComponent(parSiret ? chiffres : q) +
-    (parSiret ? "" : "&page=1&per_page=10");
+    encodeURIComponent(parSiret || parSiren ? chiffres : q) +
+    "&page=1&per_page=10";
   try {
     const res = await fetch(url);
-    if (!res.ok) return null;
-    const resultats = ((await res.json()) as { results?: Societe[] }).results ?? [];
+    if (!res.ok) return vide;
+    const tous = ((await res.json()) as { results?: Societe[] }).results ?? [];
     if (parSiret) {
-      const r = resultats.filter((x) => x.siren === chiffres.slice(0, 9))[0];
-      return r ? { societe: r, siret: chiffres } : null;
+      const r = tous.filter((x) => x.siren === chiffres.slice(0, 9))[0];
+      return r ? { resultats: [{ societe: r, siret: chiffres }], exact: true } : vide;
     }
-    if (chiffres.length === 9 && chiffres === q.replace(/\s/g, "")) {
-      const r = resultats.filter((x) => x.siren === chiffres)[0];
-      return r ? { societe: r } : null;
+    if (parSiren) {
+      const r = tous.filter((x) => x.siren === chiffres)[0];
+      return r ? { resultats: [{ societe: r }], exact: true } : vide;
     }
-    return resultats[0] ? { societe: resultats[0] } : null;
+    return { resultats: tous.slice(0, max).map((societe) => ({ societe })), exact: false };
   } catch {
-    return null;
+    return vide;
   }
+}
+
+/** Recherche une société par nom, SIREN ou SIRET. Un numéro doit correspondre exactement. */
+export async function chercherSociete(requete: string): Promise<SocieteTrouvee | null> {
+  const { resultats } = await chercherSocietes(requete, 1);
+  return resultats[0] ?? null;
 }
 
 /** La société est-elle fermée (radiée, cessée) selon le registre ? */

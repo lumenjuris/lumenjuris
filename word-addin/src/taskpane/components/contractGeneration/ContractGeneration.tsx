@@ -49,6 +49,8 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
   const [draft, setDraft] = React.useState<ContractDraft | null>(null);
   // Valeurs des champs du contrat inséré (saisies ou préremplies).
   const [values, setValues] = React.useState<Record<string, string>>({});
+  // Valeurs déjà écrites dans le document (pour repérer celles qui changent).
+  const applied = React.useRef<Record<string, string>>({});
   // Nombre d'articles déjà écrits dans le document pendant la rédaction.
   const [written, setWritten] = React.useState(0);
   // Le titre du contrat est déjà posé dans le document (les articles suivent).
@@ -171,6 +173,7 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
       if (opId.current !== id) return;
       setDraft(result);
       setValues({});
+      applied.current = {};
       try {
         if (insertError) throw insertError;
         if (!begun) {
@@ -214,8 +217,11 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
   const applyValues = async (next: Record<string, string>) => {
     if (!draft) return;
     setInserting(true);
+    // Les champs dont la valeur vient de changer sont surlignés un instant dans le document.
+    const changed = Object.keys(next).filter((id) => (next[id] ?? "").trim() !== (applied.current[id] ?? "").trim());
     try {
-      const { found, remaining } = await fillContractFields(draft.variables, next);
+      const { found, remaining } = await fillContractFields(draft.variables, next, changed);
+      applied.current = { ...next };
       setStatus(
         found === 0
           ? { kind: "warn", text: "Le contrat n'est plus dans le document : ses champs ne peuvent pas être mis à jour." }
@@ -247,6 +253,7 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
     setIdx(0);
     setDraft(null);
     setValues({});
+    applied.current = {};
     setStatus(null);
   };
 
