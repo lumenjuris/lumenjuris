@@ -223,7 +223,7 @@ const AnalysisForm: React.FC<Props> = ({ documentText, analyzing, status, onSubm
       />
 
       <label className="lj-label">
-        Mission spécifique <span className="lj-muted">(optionnel)</span>
+        Précisez votre demande <span className="lj-muted">(optionnel)</span>
       </label>
       <textarea
         className="lj-textarea"
