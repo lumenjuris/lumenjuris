@@ -97,6 +97,107 @@ async function callOpenAiDirectly(req: Gpt5Request, apiKey: string, timeoutMs: n
   };
 }
 
+/**
+ * Même appel que callGpt5, mais le texte est remis au fur et à mesure qu'OpenAI
+ * l'écrit (`onDelta`), au lieu d'un seul bloc à la fin. La demande envoyée au
+ * modèle est strictement la même (modèle, réglages, consignes) : seule la
+ * livraison change. Sans clé dans le relais, on passe par le moteur Python,
+ * qui ne sait pas livrer au fil de l'eau : le texte arrive alors d'un coup.
+ */
+export async function streamGpt5(
+  req: Gpt5Request,
+  onDelta: (text: string) => void,
+  timeoutMs: number = TIMEOUT_MS,
+): Promise<Gpt5Response> {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    const whole = await callThroughPython(req, timeoutMs);
+    onDelta(whole.content);
+    return whole;
+  }
+
+  const body: Record<string, unknown> = {
+    model: req.model,
+    input: [
+      { role: "system", content: SYSTEM_PROMPT },
+      { role: "user", content: req.prompt },
+    ],
+    reasoning: { effort: req.reasoning },
+    text: { verbosity: req.verbosity },
+    stream: true,
+  };
+  if (req.reasoning === "none") {
+    body.temperature = 0.15;
+    body.top_p = 0.95;
+  }
+
+  const res = await fetch(OPENAI_RESPONSES_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok || !res.body) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(`OpenAI ${res.status} ${detail.slice(0, 300)}`);
+  }
+
+  // Flux « server-sent events » : des blocs séparés par une ligne vide, chacun
+  // avec une ligne `data: {json}`.
+  const decoder = new TextDecoder();
+  let pending = "";
+  let content = "";
+  let usage: { input_tokens?: number; output_tokens?: number } | undefined;
+
+  const handleEvent = (block: string) => {
+    const data = block
+      .split("\n")
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trim())
+      .join("");
+    if (!data || data === "[DONE]") return;
+    let event: {
+      type?: string;
+      delta?: string;
+      response?: { usage?: { input_tokens?: number; output_tokens?: number }; error?: { message?: string } };
+      message?: string;
+    };
+    try {
+      event = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
+      content += event.delta;
+      onDelta(event.delta);
+    } else if (event.type === "response.completed") {
+      usage = event.response?.usage;
+    } else if (event.type === "response.failed" || event.type === "response.incomplete" || event.type === "error") {
+      throw new Error(`OpenAI flux ${event.type} ${event.response?.error?.message ?? event.message ?? ""}`.trim());
+    }
+  };
+
+  for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+    pending += decoder.decode(chunk, { stream: true }).replace(/\r\n/g, "\n");
+    let cut = pending.indexOf("\n\n");
+    while (cut !== -1) {
+      handleEvent(pending.slice(0, cut));
+      pending = pending.slice(cut + 2);
+      cut = pending.indexOf("\n\n");
+    }
+  }
+  if (pending.trim()) handleEvent(pending);
+
+  return {
+    content,
+    openai_tokens: {
+      model: req.model,
+      input_tokens: usage?.input_tokens ?? 0,
+      output_tokens: usage?.output_tokens ?? 0,
+    },
+  };
+}
+
 async function callThroughPython(req: Gpt5Request, timeoutMs: number): Promise<Gpt5Response> {
   const res = await fetch(`${BACKEND_URL}/openai-chat-5`, {
     method: "POST",

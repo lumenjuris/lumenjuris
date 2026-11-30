@@ -10,7 +10,7 @@ import {
   WizardQuestion,
 } from "./types";
 
-/* global localStorage, fetch, window, Response, setTimeout, clearTimeout, Office */
+/* global localStorage, fetch, window, Response, setTimeout, clearTimeout, Office, TextDecoder */
 
 /**
  * Client des endpoints LumenJuris — les MÊMES routes que la page « Analyse
@@ -73,10 +73,22 @@ export function wakeEngines(): void {
 
 const TOKEN_KEY = "lumen-addin-token";
 
-export class AuthError extends Error {}
+export class AuthError extends Error {
+  constructor(message?: string) {
+    super(message);
+    // Compilation ES5 : sans cette ligne, `instanceof AuthError` est toujours faux.
+    Object.setPrototypeOf(this, AuthError.prototype);
+  }
+}
 
 /** Quota de l'offre épuisé (HTTP 402) — ex. contrats générés. */
-export class QuotaExceededError extends Error {}
+export class QuotaExceededError extends Error {
+  constructor(message?: string) {
+    super(message);
+    // Compilation ES5 : sans cette ligne, `instanceof QuotaExceededError` est toujours faux.
+    Object.setPrototypeOf(this, QuotaExceededError.prototype);
+  }
+}
 
 /**
  * Origine des appels : lue par le proxy (middleware clientSource) pour
@@ -613,4 +625,243 @@ export async function generateContractDraftFromBrief(
     includeRgpd,
   });
   return parseDraft(out, title);
+}
+
+/* ------------------- Rédaction reçue au fil de l'eau ------------------- */
+
+/** Ce qui est déjà lisible d'un contrat en cours de rédaction. */
+export interface PartialDraft {
+  title?: string;
+  variables: DraftVariable[];
+  /** Articles entièrement écrits (le dernier, encore en cours, n'y figure pas). */
+  sections: { heading?: string; content: string }[];
+}
+
+/**
+ * Parcourt un tableau JSON à partir de son « [ » et renvoie le texte de chaque
+ * objet complet, plus un indicateur de fermeture du tableau. Tient compte des
+ * chaînes et des caractères échappés : une accolade dans un article ne compte pas.
+ */
+function scanArray(text: string, open: number): { objects: string[]; closed: boolean } {
+  const objects: string[] = [];
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let start = -1;
+  for (let i = open + 1; i < text.length; i += 1) {
+    const c = text.charAt(i);
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === "\\") escaped = true;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') inString = true;
+    else if (c === "{") {
+      if (depth === 0) start = i;
+      depth += 1;
+    } else if (c === "}") {
+      depth -= 1;
+      if (depth === 0 && start !== -1) {
+        objects.push(text.slice(start, i + 1));
+        start = -1;
+      }
+    } else if (c === "]" && depth === 0) {
+      return { objects, closed: true };
+    }
+  }
+  return { objects, closed: false };
+}
+
+function arrayAfterKey(text: string, key: string): { objects: string[]; closed: boolean } | null {
+  const at = text.indexOf(`"${key}"`);
+  if (at === -1) return null;
+  const open = text.indexOf("[", at);
+  return open === -1 ? null : scanArray(text, open);
+}
+
+/** Lit ce qui est déjà complet dans le JSON du contrat reçu jusqu'ici. */
+export function readPartialDraft(text: string): PartialDraft {
+  const out: PartialDraft = { variables: [], sections: [] };
+  const title = /"title"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(text);
+  if (title) {
+    try {
+      out.title = String(JSON.parse(title[1])).trim() || undefined;
+    } catch {
+      /* titre encore incomplet */
+    }
+  }
+  const parse = (found: { objects: string[] } | null): Record<string, unknown>[] =>
+    (found ? found.objects : [])
+      .map((json) => {
+        try {
+          return JSON.parse(json) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      })
+      .filter((o): o is Record<string, unknown> => o !== null);
+
+  const variables = arrayAfterKey(text, "variables");
+  // Les libellés ne servent qu'une fois la liste des champs entièrement reçue.
+  if (variables && variables.closed) {
+    parse(variables).forEach((o) => {
+      const id = typeof o.id === "string" ? o.id.trim() : "";
+      if (!id) return;
+      const label = typeof o.label === "string" && o.label.trim() ? o.label.trim() : id;
+      const importance = lireImportance(o.importance);
+      out.variables.push(importance ? { id, label, importance } : { id, label });
+    });
+  }
+  parse(arrayAfterKey(text, "sections")).forEach((o) => {
+    const content = String(o.content ?? "").trim();
+    if (!content) return;
+    const heading = typeof o.heading === "string" && o.heading.trim() ? o.heading.trim() : undefined;
+    out.sections.push({ heading, content });
+  });
+  return out;
+}
+
+/** Marque posée par le relais quand la rédaction s'interrompt en route. */
+const MARQUE_INTERRUPTION = "[[LUMEN_REDACTION_INTERROMPUE]]";
+
+/** La rédaction s'est interrompue après avoir commencé : une partie du contrat a pu être insérée. */
+export class DraftInterruptedError extends Error {
+  constructor(message?: string) {
+    super(message);
+    // Compilation ES5 : sans cette ligne, `instanceof DraftInterruptedError` est toujours faux.
+    Object.setPrototypeOf(this, DraftInterruptedError.prototype);
+  }
+}
+
+/**
+ * Rédaction d'un contrat reçue au fur et à mesure que l'IA l'écrit : `onProgress`
+ * est appelé à chaque nouvel article complet. Même demande que la rédaction en
+ * un bloc (mêmes consignes, même modèle) — seule la livraison change.
+ * Si le relais ne connaît pas encore cette route, ou si le navigateur ne sait
+ * pas lire une réponse par morceaux, la rédaction arrive d'un coup, comme avant.
+ * 1 rédaction = 1 crédit, décompté seulement si elle va au bout.
+ */
+export async function streamContractDraft(
+  title: string,
+  payload: { mode: "questions"; answers: { question: string; answer: string }[] } | { mode: "brief"; brief: string },
+  includeRgpd: boolean,
+  onProgress: (partial: PartialDraft) => void
+): Promise<ContractDraft> {
+  const body =
+    payload.mode === "questions"
+      ? { mode: "questions", title, answers: payload.answers, parties: [], includeRgpd }
+      : { mode: "brief", title, brief: payload.brief.trim() || title, attachments: [], parties: [], includeRgpd };
+
+  const enUnBloc = async (): Promise<ContractDraft> => parseDraft(await callGenerator("generate-draft", body), title);
+
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...CLIENT_SOURCE_HEADER };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let response: Response;
+  try {
+    response = await fetch(`${PROXY_BASE}/api/template/generate-draft-stream`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+  } catch {
+    return enUnBloc(); // la route habituelle a son propre second essai et ses messages
+  }
+  if (response.status === 404) return enUnBloc(); // relais pas encore à jour
+  if (response.status === 401) {
+    clearToken();
+    throw new AuthError("Session expirée — reconnectez-vous.");
+  }
+  if (response.status === 402) {
+    const data = (await response.json().catch(() => ({}))) as { message?: string };
+    throw new QuotaExceededError(
+      data.message || "Quota de votre offre épuisé. Passez à un plan supérieur sur app.lumenjuris.com."
+    );
+  }
+  if (!response.ok) {
+    const data = (await response.json().catch(() => ({}))) as { message?: string };
+    throw new Error(data.message || "Service IA momentanément indisponible");
+  }
+
+  let full = "";
+  const reader = response.body && typeof response.body.getReader === "function" ? response.body.getReader() : null;
+  if (!reader || typeof TextDecoder === "undefined") {
+    full = await response.text();
+  } else {
+    const decoder = new TextDecoder();
+    let known = -1; // -1 : même le titre n'a pas encore été signalé
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      full += decoder.decode(value, { stream: true });
+      const partial = readPartialDraft(full);
+      // Signalé dès que le titre est lisible, puis à chaque nouvel article.
+      if (partial.sections.length > known && (known >= 0 || partial.title || partial.sections.length > 0)) {
+        known = partial.sections.length;
+        onProgress(partial);
+      }
+    }
+    full += decoder.decode();
+  }
+
+  if (full.indexOf(MARQUE_INTERRUPTION) !== -1) {
+    throw new DraftInterruptedError("La rédaction s'est interrompue avant la fin. Aucun crédit n'a été décompté : relancez-la.");
+  }
+  return parseDraft(full, title);
+}
+
+/* ============================ Chat juridique ============================
+ * Le même que la page « Chat juridique » de la plateforme : même route, même
+ * modèle, même historique. Le contexte du modèle est fixé par le relais.
+ * ====================================================================== */
+
+export interface ChatMessage {
+  role: "user" | "bot" | "error";
+  text: string;
+}
+
+export interface ChatConversation {
+  id: string;
+  title: string;
+  createdAt: string;
+  messages: ChatMessage[];
+}
+
+function lireConversations(value: unknown): ChatConversation[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (c): c is ChatConversation =>
+      Boolean(c) && typeof (c as ChatConversation).id === "string" && Array.isArray((c as ChatConversation).messages)
+  );
+}
+
+/** Conversations enregistrées sur le compte (les plus récentes d'abord). */
+export async function fetchChatHistory(): Promise<ChatConversation[]> {
+  const data = await get<{ conversations?: unknown }>("/api/chat-history");
+  return lireConversations(data.conversations);
+}
+
+/**
+ * Enregistre une conversation sur le compte. L'historique est relu juste avant
+ * et seule cette conversation y est ajoutée ou remplacée : celles ouvertes
+ * entre-temps sur le site ne sont pas écrasées.
+ */
+export async function saveChatConversation(conversation: ChatConversation): Promise<void> {
+  const others = (await fetchChatHistory()).filter((c) => c.id !== conversation.id);
+  await request("PUT", "/api/chat-history", { conversations: [conversation].concat(others) });
+}
+
+/** Pose une question au chat juridique, avec les échanges précédents de la conversation. */
+export async function askLegalChat(message: string, history: ChatMessage[]): Promise<string> {
+  const data = await post<{ response?: string }>("/api/openai/chat-juridique", {
+    message,
+    model: "gpt-5.4-nano",
+    history: history
+      .filter((m) => m.role === "user" || m.role === "bot")
+      .map((m) => ({ role: m.role === "bot" ? "assistant" : "user", content: m.text })),
+  });
+  if (!data.response) throw new Error("Le service n'a pas renvoyé de réponse. Réessayez.");
+  return data.response;
 }

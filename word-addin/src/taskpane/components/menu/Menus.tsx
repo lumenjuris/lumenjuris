@@ -1,8 +1,8 @@
 import * as React from "react";
-import { FiChevronRight, FiEdit3, FiLayers, FiSearch } from "react-icons/fi";
+import { FiChevronRight, FiEdit3, FiLayers, FiMessageSquare, FiSearch } from "react-icons/fi";
 
 /** Vues accessibles depuis le menu ("" = accueil : choix de l'outil). */
-export type Page = "" | "analyzer" | "generateurContract" | "templateLibrary" | "templateImport";
+export type Page = "" | "analyzer" | "generateurContract" | "templateLibrary" | "templateImport" | "chatJuridique";
 
 interface MenusProps {
   currentPage: Page;
@@ -27,6 +27,12 @@ const ITEMS: { page: Exclude<Page, "">; label: string; description: string; icon
     label: "Créer un contrat depuis un modèle",
     description: "Insérer un de vos modèles de contrat et remplir ses champs.",
     icon: <FiLayers />,
+  },
+  {
+    page: "chatJuridique",
+    label: "Poser une question juridique",
+    description: "Chat juridique : droit du travail, contrats, jurisprudence.",
+    icon: <FiMessageSquare />,
   },
 ];
 

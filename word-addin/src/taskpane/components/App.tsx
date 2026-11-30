@@ -5,11 +5,14 @@ import Analyzer from "./analyzer/Analyzer";
 import ContractGeneration from "./contractGeneration/ContractGeneration";
 import TemplateLibrary from "./templates/TemplateLibrary";
 import TemplateImport from "./templates/TemplateImport";
+import LegalChat from "./chat/LegalChat";
 import { Status } from "./common/StatusMessage";
 import { clearToken, getToken, wakeEngines } from "../core/lumenService";
 
 /** Outils d'IA gardés en mémoire une fois ouverts (voir plus bas). */
-type KeptTool = "analyzer" | "generateurContract";
+type KeptTool = "analyzer" | "generateurContract" | "chatJuridique";
+
+const AUCUN_OUTIL: Record<KeptTool, boolean> = { analyzer: false, generateurContract: false, chatJuridique: false };
 
 /**
  * Racine du volet : connexion obligatoire, puis menu + vue choisie
@@ -22,7 +25,7 @@ const App: React.FC = () => {
   // L'analyse et la rédaction restent montées (masquées) quand on revient à
   // l'accueil ou qu'on change d'outil : sinon leurs résultats — parfois deux
   // minutes d'IA, et un crédit — étaient perdus et à refaire.
-  const [opened, setOpened] = React.useState<Record<KeptTool, boolean>>({ analyzer: false, generateurContract: false });
+  const [opened, setOpened] = React.useState<Record<KeptTool, boolean>>(AUCUN_OUTIL);
 
   // Dès que l'utilisateur est connecté, on réveille les moteurs endormis par
   // l'hébergeur, pour que sa première action n'attende pas leur démarrage.
@@ -31,7 +34,7 @@ const App: React.FC = () => {
   }, [authed]);
 
   const openPage = (page: Page) => {
-    if (page === "analyzer" || page === "generateurContract") {
+    if (page === "analyzer" || page === "generateurContract" || page === "chatJuridique") {
       setOpened((prev) => (prev[page] ? prev : { ...prev, [page]: true }));
     }
     if (page !== "") wakeEngines(); // volet resté ouvert longtemps : les moteurs se sont rendormis
@@ -45,7 +48,7 @@ const App: React.FC = () => {
     setAuthed(false);
     setCurrentPage("");
     // Rien d'un compte ne doit rester en mémoire pour le suivant.
-    setOpened({ analyzer: false, generateurContract: false });
+    setOpened(AUCUN_OUTIL);
   };
 
   /* ---------- Connexion obligatoire (première exécution) ---------- */
@@ -84,6 +87,11 @@ const App: React.FC = () => {
       {opened.generateurContract && (
         <div hidden={currentPage !== "generateurContract"}>
           <ContractGeneration onSessionExpired={signOut} />
+        </div>
+      )}
+      {opened.chatJuridique && (
+        <div hidden={currentPage !== "chatJuridique"}>
+          <LegalChat onSessionExpired={signOut} />
         </div>
       )}
       {currentPage === "templateLibrary" && (

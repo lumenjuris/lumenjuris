@@ -6,11 +6,12 @@ import { ContractDraft, WizardQuestion } from "../../core/types";
 import {
   AuthError,
   QuotaExceededError,
-  generateContractDraft,
-  generateContractDraftFromBrief,
+  DraftInterruptedError,
   generateContractQuestions,
+  PartialDraft,
+  streamContractDraft,
 } from "../../core/lumenService";
-import { fillContractFields, insertContract } from "../../core/wordDocument";
+import { appendContractSections, beginContract, fillContractFields, insertContract } from "../../core/wordDocument";
 import PrefillPanel from "./PrefillPanel";
 
 /**
@@ -47,6 +48,10 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
   const [draft, setDraft] = React.useState<ContractDraft | null>(null);
   // Valeurs des champs du contrat inséré (saisies ou préremplies).
   const [values, setValues] = React.useState<Record<string, string>>({});
+  // Nombre d'articles déjà écrits dans le document pendant la rédaction.
+  const [written, setWritten] = React.useState(0);
+  // Le titre du contrat est déjà posé dans le document (les articles suivent).
+  const [titled, setTitled] = React.useState(false);
   const [inserting, setInserting] = React.useState(false);
   const [status, setStatus] = React.useState<Status | null>(null);
   // Écran d'où la rédaction a été lancée : on y revient en cas d'échec.
@@ -116,23 +121,67 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
     const id = ++opId.current;
     origin.current = from;
     setStatus(null);
+    setWritten(0);
+    setTitled(false);
     setStep("generating");
+
+    // Le contrat s'écrit dans le document au fur et à mesure que l'IA le
+    // rédige : chaque article terminé est ajouté sans attendre les suivants.
+    // Les ajouts se suivent un par un (`file`), dans l'ordre.
+    let begun = false;
+    let inserted = 0;
+    let insertError: unknown = null;
+    let file: Promise<unknown> = Promise.resolve();
+    const onProgress = (partial: PartialDraft) => {
+      if (opId.current !== id || insertError) return;
+      const fresh = partial.sections.slice(inserted);
+      // Premier signal : le titre seul, posé dans le document sans attendre les articles.
+      if (fresh.length === 0 && begun) return;
+      inserted = partial.sections.length;
+      const labels: Record<string, string> = {};
+      partial.variables.forEach((v) => (labels[v.id] = v.label));
+      const heading = partial.title || title.trim().toUpperCase();
+      const start = !begun;
+      begun = true;
+      file = file
+        .then(() => (start ? beginContract(heading) : undefined))
+        .then(() => (fresh.length > 0 ? appendContractSections(fresh, {}, labels) : undefined))
+        .then(() => {
+          if (opId.current === id) {
+            setWritten(inserted);
+            setTitled(true);
+          }
+        })
+        .catch((error) => {
+          insertError = error;
+        });
+    };
+
     try {
-      const result =
+      const result = await streamContractDraft(
+        title.trim(),
         from === "asking"
-          ? await generateContractDraft(
-              title.trim(),
-              questions.map((q) => ({ question: q.question, answer: finalAnswers[q.id] ?? "" })),
-              includeRgpd
-            )
-          : await generateContractDraftFromBrief(title.trim(), brief.trim() || title.trim(), includeRgpd);
+          ? { mode: "questions", answers: questions.map((q) => ({ question: q.question, answer: finalAnswers[q.id] ?? "" })) }
+          : { mode: "brief", brief: brief.trim() || title.trim() },
+        includeRgpd,
+        onProgress
+      );
+      await file;
       if (opId.current !== id) return;
       setDraft(result);
       setValues({});
-      // Le contrat est inséré dans le document dès qu'il est rédigé : on le
-      // lit tout de suite, et ses champs se complètent ensuite depuis le volet.
       try {
-        await insertContract(result, {});
+        if (insertError) throw insertError;
+        if (!begun) {
+          // Rédaction reçue d'un seul bloc (relais ou navigateur sans livraison progressive).
+          await insertContract(result, {});
+        } else {
+          // Articles arrivés après le dernier passage, puis libellés définitifs des champs.
+          const labels: Record<string, string> = {};
+          result.variables.forEach((v) => (labels[v.id] = v.label));
+          if (result.sections.length > inserted) await appendContractSections(result.sections.slice(inserted), {}, labels);
+          await fillContractFields(result.variables, {});
+        }
         setStatus({ kind: "ok", text: "Contrat inséré dans le document. Complétez ses champs ci-dessous : ils se mettent à jour dans le texte." });
       } catch (error) {
         setStatus({ kind: "err", text: `Insertion impossible : ${error instanceof Error ? error.message : String(error)}` });
@@ -141,6 +190,13 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
     } catch (error) {
       if (opId.current !== id) return;
       setStep(from);
+      if (error instanceof DraftInterruptedError) {
+        setStatus({
+          kind: "err",
+          text: begun ? `${error.message} Le début du contrat est resté dans le document : supprimez-le avant de relancer.` : error.message,
+        });
+        return;
+      }
       handleError(error, "Échec de la rédaction. Réessayez.");
     }
   };
@@ -268,7 +324,13 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
       <div className="lj-auth-card" style={{ textAlign: "center" }}>
         <div className="lj-spinner" aria-hidden="true" />
         <p className="lj-muted" style={{ margin: "10px 0 0" }}>
-          {step === "loading" ? "Préparation des questions…" : "Rédaction du contrat…"}
+          {step === "loading"
+            ? "Préparation des questions…"
+            : written > 0
+              ? `Rédaction en cours : ${written} article${written > 1 ? "s" : ""} déjà dans le document…`
+              : titled
+                ? "Le titre est dans le document, les articles arrivent…"
+                : "Rédaction du contrat… Les articles apparaîtront dans le document au fur et à mesure."}
         </p>
         {step === "generating" && includeRgpd && <p className="lj-muted" style={{ margin: "2px 0 0" }}>Article RGPD inclus.</p>}
         <button type="button" className="lj-logout" style={{ marginTop: 10 }} onClick={back}>

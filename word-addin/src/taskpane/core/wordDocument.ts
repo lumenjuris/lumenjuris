@@ -60,6 +60,18 @@ export async function getDocumentText(): Promise<string> {
   return text;
 }
 
+/** Texte du passage sélectionné dans le document (vide si rien n'est sélectionné). */
+export async function getSelectionText(): Promise<string> {
+  let text = "";
+  await Word.run(async (context) => {
+    const selection = context.document.getSelection();
+    selection.load("text");
+    await context.sync();
+    text = selection.text;
+  });
+  return text;
+}
+
 /* ------------------------- Document complet (fichier .docx) ------------------------- */
 
 /** Nom du document ouvert, sans dossier ; « Document Word.docx » s'il n'a jamais été enregistré. */
@@ -563,16 +575,52 @@ export async function insertContract(
 ): Promise<{ remaining: number }> {
   const labels: Record<string, string> = {};
   draft.variables.forEach((v) => (labels[v.id] = v.label));
+  await beginContract(draft.title);
+  return appendContractSections(draft.sections, values, labels);
+}
+
+/**
+ * Commence un contrat à la position du curseur : son titre, dans le content
+ * control `lumen-contract` qui recevra ensuite les articles (voir
+ * appendContractSections). Permet d'insérer le contrat au fur et à mesure
+ * que l'IA le rédige.
+ */
+export async function beginContract(title: string): Promise<void> {
+  await Word.run(async (context) => {
+    const selection = context.document.getSelection();
+    const first = selection.insertParagraph(title, Word.InsertLocation.after);
+    first.styleBuiltIn = Word.BuiltInStyleName.title;
+    const control = first.getRange(Word.RangeLocation.whole).insertContentControl();
+    control.tag = CONTRACT_TAG;
+    control.title = "Contrat Lumen Juris";
+    control.appearance = Word.ContentControlAppearance.hidden;
+    first.select(Word.SelectionMode.start);
+    await context.sync();
+  });
+}
+
+/**
+ * Ajoute des articles à la fin du dernier contrat commencé (beginContract).
+ * Renvoie le nombre de champs laissés vides dans ces articles.
+ */
+export async function appendContractSections(
+  sections: { heading?: string; content: string }[],
+  values: Record<string, string>,
+  labels: Record<string, string>
+): Promise<{ remaining: number }> {
   let remaining = 0;
 
   await Word.run(async (context) => {
-    const selection = context.document.getSelection();
-    // Point d'ancrage : un paragraphe vide inséré au curseur, que l'on remplit ensuite.
-    let cursor = selection.insertParagraph("", Word.InsertLocation.after);
+    const controls = context.document.contentControls.getByTag(CONTRACT_TAG);
+    controls.load("items");
+    await context.sync();
+    if (controls.items.length === 0) throw new Error("Le contrat n'est plus dans le document.");
+    // Le contrat en cours est le dernier inséré.
+    const contract = controls.items[controls.items.length - 1];
 
-    const addParagraph = (segments: Segment[], style?: Word.BuiltInStyleName) => {
-      const p = cursor.insertParagraph("", Word.InsertLocation.after);
-      if (style) p.styleBuiltIn = style;
+    const addParagraph = (segments: Segment[], style: Word.BuiltInStyleName) => {
+      const p = contract.insertParagraph("", Word.InsertLocation.end);
+      p.styleBuiltIn = style;
       segments.forEach((seg) => {
         if (!seg.text) return;
         const range = p.insertText(seg.text, Word.InsertLocation.end);
@@ -588,12 +636,9 @@ export async function insertContract(
           }
         }
       });
-      cursor = p;
-      return p;
     };
 
-    const first = addParagraph([{ text: draft.title }], Word.BuiltInStyleName.title);
-    draft.sections.forEach((section) => {
+    sections.forEach((section) => {
       if (section.heading) addParagraph(toSegments(section.heading, values, labels), Word.BuiltInStyleName.heading2);
       section.content
         .split(/\n+/)
@@ -601,15 +646,6 @@ export async function insertContract(
         .filter(Boolean)
         .forEach((line) => addParagraph(toSegments(line, values, labels), Word.BuiltInStyleName.normal));
     });
-
-    // Enveloppe le contrat complet pour pouvoir le retrouver plus tard.
-    const whole = first.getRange(Word.RangeLocation.whole).expandTo(cursor.getRange(Word.RangeLocation.whole));
-    const control = whole.insertContentControl();
-    control.tag = CONTRACT_TAG;
-    control.title = "Contrat Lumen Juris";
-    control.appearance = Word.ContentControlAppearance.hidden;
-
-    first.select(Word.SelectionMode.start);
     await context.sync();
   });
 
