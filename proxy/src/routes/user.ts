@@ -87,14 +87,16 @@ userRouter.post("/account", auth, (req,res)=>{
 });
 
 
+// Les cookies entrants ne sont plus journalisés ici : ils contiennent le jeton
+// de session (authLumenJuris), qui se retrouvait en clair dans le journal du relais.
 userRouter.get("/auth/google", (req, res) => {
-  console.log("[proxy/google] redirect vers :", `${BACKNODE_URL}/api/user/auth/google`);
-  console.log("[proxy/google] cookies entrants :", req.headers.cookie);
-  res.redirect(`${BACKNODE_URL}/auth/google${req.query.addin === "1" ? "?addin=1" : ""}`);
+  const addin = req.query.addin === "1";
+  console.log("[proxy/google] redirect vers :", `${BACKNODE_URL}/auth/google`, addin ? "(complément Word)" : "");
+  res.redirect(`${BACKNODE_URL}/auth/google${addin ? "?addin=1" : ""}`);
 });
 
 userRouter.get("/auth/microsoft", (req, res) => {
-  console.log("[proxy/microsoft] redirect vers :", `${BACKNODE_URL}/auth/microsoft`);
-  console.log("[proxy/microsoft] cookies entrants :", req.headers.cookie);
-  res.redirect(`${BACKNODE_URL}/auth/microsoft${req.query.addin === "1" ? "?addin=1" : ""}`);
+  const addin = req.query.addin === "1";
+  console.log("[proxy/microsoft] redirect vers :", `${BACKNODE_URL}/auth/microsoft`, addin ? "(complément Word)" : "");
+  res.redirect(`${BACKNODE_URL}/auth/microsoft${addin ? "?addin=1" : ""}`);
 });

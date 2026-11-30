@@ -3,9 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <title>Connexion Lumen Juris</title>
+  <script>
+    // office.js neutralise history.replaceState : on en garde une copie AVANT
+    // son chargement, pour pouvoir retirer le jeton de l'adresse au retour.
+    window.ljReplaceState = window.history && window.history.replaceState;
+  </script>
   <script type="text/javascript" src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
   <style>
-    body { font-family: "Segoe UI", sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; color: #333; }
+    body { font-family: "Segoe UI", sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; padding: 0 24px; box-sizing: border-box; text-align: center; color: #2C3A5E; }
   </style>
 </head>
 <body>
@@ -16,25 +21,85 @@
      * 1er passage  : ?provider=google|microsoft → redirection vers le proxy (?addin=1).
      * Retour OAuth : #token=… ou #error=… (posé par le backNode) → remis au volet
      *                via Office.context.ui.messageParent.
+     *
+     * Écrit en JavaScript ancien (pas de URLSearchParams, pas de fonctions
+     * fléchées) : cette page est copiée telle quelle, webpack ne la transforme
+     * pas, et un script trop récent pour le moteur de rendu de Word s'arrête
+     * sans rien afficher — la fenêtre resterait blanche.
      */
     (function () {
-      var local = location.hostname === "localhost" || location.hostname === "127.0.0.1";
-      var PROXY_BASE = local ? "http://localhost:3000" : "https://app.proxy.lumenjuris.com";
-      var hash = new URLSearchParams(location.hash.slice(1));
+      var msg = document.getElementById("msg");
 
-      if (hash.has("token") || hash.has("error")) {
-        document.getElementById("msg").textContent = "Connexion terminée, vous pouvez revenir dans Word…";
+      /** "a=1&b=x%20y" → { a: "1", b: "x y" } */
+      function lireParametres(texte) {
+        var resultat = {};
+        var morceaux = (texte || "").split("&");
+        for (var i = 0; i < morceaux.length; i++) {
+          if (!morceaux[i]) continue;
+          var egal = morceaux[i].indexOf("=");
+          var nom = egal < 0 ? morceaux[i] : morceaux[i].slice(0, egal);
+          var valeur = egal < 0 ? "" : morceaux[i].slice(egal + 1);
+          try {
+            resultat[decodeURIComponent(nom)] = decodeURIComponent(valeur.replace(/\+/g, " "));
+          } catch (e) {
+            resultat[nom] = valeur;
+          }
+        }
+        return resultat;
+      }
+
+      var local = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+      var PROXY_BASE = "https://app.proxy.lumenjuris.com";
+      var retour = lireParametres(location.hash.slice(1));
+
+      /* ---------- Retour de Google / Microsoft : on prévient le volet ---------- */
+      var possede = Object.prototype.hasOwnProperty;
+      if (possede.call(retour, "token") || possede.call(retour, "error")) {
+        var message = JSON.stringify({ token: retour.token || null, error: retour.error || null });
+
+        // Le jeton de session ne doit pas rester dans l'adresse de la fenêtre.
+        try {
+          if (window.ljReplaceState) window.ljReplaceState.call(window.history, null, "", location.pathname);
+        } catch (e) { /* sans gravité : le volet ferme la fenêtre dès réception */ }
+
+        var echec = function () {
+          msg.textContent = "La connexion n'a pas pu être transmise à Word. Fermez cette fenêtre et réessayez.";
+        };
+
+        msg.textContent = "Connexion en cours…";
+        if (typeof Office === "undefined" || !Office.onReady) {
+          echec();
+          return;
+        }
+
+        // Tant qu'Office n'est pas prêt (ses fichiers se chargent encore), rien
+        // n'a été tenté : on fait patienter, et on n'annonce l'échec qu'à 30 s.
+        var patience = setTimeout(function () {
+          msg.textContent = "La connexion prend plus de temps que prévu, patientez encore un instant…";
+        }, 10000);
+        var abandon = setTimeout(echec, 30000);
+
         Office.onReady(function () {
-          Office.context.ui.messageParent(
-            JSON.stringify({ token: hash.get("token"), error: hash.get("error") })
-          );
+          clearTimeout(patience);
+          clearTimeout(abandon);
+          try {
+            Office.context.ui.messageParent(message);
+            msg.textContent = "Connexion terminée, vous pouvez revenir dans Word…";
+            // Le volet ferme cette fenêtre dès qu'il reçoit le message : si elle
+            // est encore là 10 secondes APRÈS l'envoi, c'est que rien n'est
+            // passé, même si l'envoi n'a signalé aucune erreur.
+            setTimeout(echec, 10000);
+          } catch (e) {
+            echec();
+          }
         });
         return;
       }
 
-      var provider = new URLSearchParams(location.search).get("provider");
+      /* ---------- Premier passage : départ vers Google / Microsoft ---------- */
+      var provider = lireParametres(location.search.slice(1)).provider;
       if (provider !== "google" && provider !== "microsoft") {
-        document.getElementById("msg").textContent = "Fournisseur de connexion inconnu.";
+        msg.textContent = "Fournisseur de connexion inconnu. Fermez cette fenêtre et réessayez.";
         return;
       }
       // En local, on reste en HTTPS (le dev-server relaie /auth vers le backNode) ;

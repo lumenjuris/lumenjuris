@@ -10,7 +10,7 @@ import {
   WizardQuestion,
 } from "./types";
 
-/* global localStorage, fetch, window, Response, setTimeout, Office */
+/* global localStorage, fetch, window, Response, setTimeout, clearTimeout, Office */
 
 /**
  * Client des endpoints LumenJuris — les MÊMES routes que la page « Analyse
@@ -139,11 +139,58 @@ export async function login(email: string, password: string): Promise<void> {
 }
 
 /**
+ * Messages affichés pour les codes d'erreur que le serveur renvoie à la fenêtre
+ * de connexion (auth-dialog.html#error=…), voir backNode authGoogle / authMicrosoft.
+ */
+const ERREURS_CONNEXION: Record<string, string> = {
+  banned: "Ce compte est suspendu. Contactez le support Lumen Juris.",
+  annule: "Connexion annulée.",
+  "state-expire": "La connexion a pris trop de temps. Recommencez.",
+  "google-email-non-verifie":
+    "Votre adresse Google n'est pas vérifiée. Vérifiez-la chez Google, ou connectez-vous par e-mail et mot de passe.",
+  userNotCreated: "Votre compte Lumen Juris n'a pas pu être créé. Réessayez ou contactez le support.",
+  "google-erreur": "Google a renvoyé une erreur. Réessayez dans un instant.",
+  microsoft_error: "Microsoft a renvoyé une erreur. Réessayez dans un instant.",
+};
+
+/** Message quand la fenêtre de connexion ne s'ouvre pas (codes de l'API Office). */
+function messageOuvertureImpossible(code: number, detail: string): string {
+  if (code === 12007) return "Une fenêtre de connexion est déjà ouverte. Fermez-la puis réessayez.";
+  if (code === 12011)
+    return "Votre navigateur bloque les fenêtres pop-up. Autorisez-les pour cette page, ou connectez-vous par e-mail et mot de passe.";
+  return `Impossible d'ouvrir la fenêtre de connexion (${detail || `code ${code}`}).`;
+}
+
+/** Message quand la fenêtre de connexion signale un incident (codes de l'API Office). */
+function messageIncidentFenetre(code: number | undefined): string {
+  // 12006 = fenêtre fermée par l'utilisateur ; 12002 = page introuvable ;
+  // 12003 = redirection vers une page HTTP (HTTPS obligatoire).
+  if (code === 12006) return "Connexion annulée.";
+  if (code === 12002) return "La page de connexion est momentanément indisponible. Réessayez dans un instant.";
+  if (code === 12003) return "Word a refusé une redirection non sécurisée pendant la connexion (code 12003).";
+  return `La fenêtre de connexion a rencontré une erreur (code ${code}).`;
+}
+
+/** Délai maximal d'une connexion Google / Microsoft (durée de validité du `state` côté serveur). */
+const DELAI_CONNEXION_MS = 15 * 60 * 1000;
+
+/** Fenêtre de connexion ouverte : Office n'en accepte qu'une à la fois (erreur 12007). */
+let fenetreDeConnexion: Office.Dialog | null = null;
+
+/**
  * Connexion via Google ou Microsoft. Les pages de connexion de ces fournisseurs
  * refusent l'iframe du volet : on les ouvre dans une fenêtre de dialogue Office
  * (auth-dialog.html), qui renvoie le JWT par messageParent une fois connecté.
+ *
+ * La promesse se termine toujours, une seule fois : jeton reçu, erreur
+ * renvoyée par le serveur, fenêtre fermée, annulation depuis le volet
+ * (`onCancelReady`) ou délai dépassé. Sans cela, l'écran de connexion restait
+ * grisé dès que la fenêtre finissait sur une page qui ne prévient pas le volet.
  */
-export function loginWithProvider(provider: "google" | "microsoft"): Promise<void> {
+export function loginWithProvider(
+  provider: "google" | "microsoft",
+  onCancelReady?: (cancel: () => void) => void
+): Promise<void> {
   return new Promise((resolve, reject) => {
     // Hors de Word (taskpane.html ouvert directement dans un navigateur),
     // Office.context.ui n'existe pas : la fenêtre de dialogue est impossible.
@@ -151,44 +198,112 @@ export function loginWithProvider(provider: "google" | "microsoft"): Promise<voi
       reject(new Error("La connexion Google / Microsoft ne fonctionne que dans Word (pas dans un navigateur seul)."));
       return;
     }
+
+    let termine = false;
+    let dialog: Office.Dialog | null = null;
+    let minuterie: ReturnType<typeof setTimeout> | undefined;
+
+    const fermer = (fenetre: Office.Dialog | null) => {
+      try {
+        if (fenetre) fenetre.close();
+      } catch {
+        /* déjà fermée */
+      }
+    };
+    const terminer = (erreur?: Error) => {
+      if (termine) return;
+      termine = true;
+      if (minuterie) clearTimeout(minuterie);
+      if (fenetreDeConnexion === dialog) fenetreDeConnexion = null;
+      if (erreur) reject(erreur);
+      else resolve();
+    };
+
+    // Annulation depuis le volet. Fermer la fenêtre par le code ne déclenche
+    // pas l'événement 12006 : on termine donc explicitement.
+    if (onCancelReady) {
+      onCancelReady(() => {
+        fermer(dialog);
+        terminer(new Error("Connexion annulée."));
+      });
+    }
+
+    // Une fenêtre restée ouverte d'une tentative précédente bloquerait celle-ci.
+    fermer(fenetreDeConnexion);
+    fenetreDeConnexion = null;
+
     // Relatif à taskpane.html : fonctionne en local (racine) et en prod (/word-addin/).
     const url = new URL(`auth-dialog.html?provider=${provider}`, window.location.href).toString();
-    Office.context.ui.displayDialogAsync(url, { height: 70, width: 40, promptBeforeOpen: false }, (result) => {
-      if (result.status === Office.AsyncResultStatus.Failed) {
-        reject(new Error(`Impossible d'ouvrir la fenêtre de connexion (${result.error.message}).`));
-        return;
-      }
-      const dialog = result.value;
-      dialog.addEventHandler(Office.EventType.DialogMessageReceived, (arg) => {
-        dialog.close();
-        let data: { token?: string | null; error?: string | null } = {};
-        try {
-          data = JSON.parse((arg as { message: string }).message);
-        } catch {
-          /* message illisible */
+
+    // promptBeforeOpen: false = ouverture directe, sans la demande d'autorisation
+    // d'Office sur le web. Possible parce que l'appel part du clic lui-même.
+    const ouvrir = (essai: number) => {
+      Office.context.ui.displayDialogAsync(url, { height: 70, width: 40, promptBeforeOpen: false }, (result) => {
+        if (result.status === Office.AsyncResultStatus.Failed) {
+          if (termine) return;
+          const code = result.error.code;
+          // La fermeture d'une fenêtre est asynchrone : la précédente peut encore exister un instant.
+          if (code === 12007 && essai < 2) {
+            setTimeout(() => {
+              if (!termine) ouvrir(essai + 1);
+            }, 1000);
+            return;
+          }
+          // 12011 (navigateur qui bloque les pop-up, Word sur le web) : on ne
+          // rappelle surtout PAS displayDialogAsync d'ici. Office vient
+          // d'afficher son propre avertissement ; un second appel en poserait
+          // un autre par-dessus, impossible à fermer, et le volet resterait bloqué.
+          terminer(new Error(messageOuvertureImpossible(code, result.error.message)));
+          return;
         }
-        if (data.token) {
-          localStorage.setItem(TOKEN_KEY, data.token);
-          resolve();
-        } else if (data.error === "banned") {
-          reject(new Error("Ce compte est suspendu. Contactez le support Lumen Juris."));
-        } else {
-          reject(new Error("La connexion a échoué. Réessayez ou utilisez votre e-mail et mot de passe."));
+
+        // Annulé depuis le volet pendant l'ouverture : on referme aussitôt.
+        if (termine) {
+          fermer(result.value);
+          return;
         }
+
+        dialog = result.value;
+        fenetreDeConnexion = dialog;
+        minuterie = setTimeout(() => {
+          fermer(dialog);
+          terminer(new Error("La connexion n'a pas abouti. Réessayez, ou connectez-vous par e-mail et mot de passe."));
+        }, DELAI_CONNEXION_MS);
+
+        dialog.addEventHandler(Office.EventType.DialogMessageReceived, (arg) => {
+          fermer(dialog);
+          let data: { token?: string | null; error?: string | null } = {};
+          try {
+            data = JSON.parse((arg as { message: string }).message);
+          } catch {
+            /* message illisible */
+          }
+          if (data.token) {
+            localStorage.setItem(TOKEN_KEY, data.token);
+            terminer();
+            return;
+          }
+          const code = String(data.error || "inconnue").replace(/[^\w-]/g, "").slice(0, 40);
+          terminer(
+            new Error(
+              Object.prototype.hasOwnProperty.call(ERREURS_CONNEXION, code)
+                ? ERREURS_CONNEXION[code]
+                : `La connexion a échoué (${code}). Réessayez ou utilisez votre e-mail et mot de passe.`
+            )
+          );
+        });
+
+        dialog.addEventHandler(Office.EventType.DialogEventReceived, (arg) => {
+          const code = (arg as { error?: number }).error;
+          // Sur une erreur de page, la fenêtre reste ouverte : on la ferme,
+          // sinon le prochain clic échoue (une seule fenêtre à la fois).
+          if (code !== 12006) fermer(dialog);
+          terminer(new Error(messageIncidentFenetre(code)));
+        });
       });
-      dialog.addEventHandler(Office.EventType.DialogEventReceived, (arg) => {
-        // 12006 = fenêtre fermée par l'utilisateur ; 12002 = page introuvable ;
-        // 12003 = redirection vers une page HTTP (HTTPS obligatoire).
-        const code = (arg as { error?: number }).error;
-        reject(
-          new Error(
-            code === 12006
-              ? "Connexion annulée."
-              : `La fenêtre de connexion a rencontré une erreur (code ${code}).`
-          )
-        );
-      });
-    });
+    };
+
+    ouvrir(0);
   });
 }
 

@@ -1,7 +1,5 @@
 import express from "express";
 import type { Request, Response, Router } from "express";
-import crypto from "crypto";
-import jwt from "jsonwebtoken";
 import { ConfidentialClientApplication } from "@azure/msal-node";
 import { createCookieAuth } from "../securite/cookieAuth.js";
 import { User } from "../services/classUser.js";
@@ -10,10 +8,20 @@ import { prisma } from "../../prisma/singletonPrisma.js";
 import { Subscription } from "../services/classSubscription.js";
 import { Mailer } from "../infrastructure/mailer/classMailer.js";
 import { logger } from "../logger/logger.js";
-import { redirectAddin, signAddinToken, trackAddinLogin } from "../securite/addinAuth.js";
+import {
+  lireStateOAuth,
+  redirectAddin,
+  signAddinToken,
+  signerStateOAuth,
+  trackAddinLogin,
+} from "../securite/addinAuth.js";
 
-/** Le paramètre `state` OAuth n'est valable que quelques minutes. */
-const DUREE_STATE_OAUTH = "5m";
+/**
+ * Le paramètre `state` OAuth n'est valable que quelques minutes. 15 et non 5 :
+ * une validation en deux étapes ou la recherche d'un mot de passe dépassent
+ * vite 5 minutes, et la connexion échouait alors au retour.
+ */
+const DUREE_STATE_OAUTH = "15m";
 
 // Configuration du client Microsoft, initialisée au démarrage pour ne pas
 // dupliquer la création à chaque appel.
@@ -46,11 +54,7 @@ microsoftRouter.get("/auth/microsoft", async (req: Request, res: Response) => {
     // aucune fuite (rien à purger) et le callback peut tomber sur n'importe
     // quelle instance. Le nonce aléatoire rend chaque état unique.
     // (Même mécanisme que la route Google, le projet n'a pas de express-session.)
-    const state = jwt.sign(
-      { nonce: crypto.randomUUID(), purpose: "microsoft-oauth", addin: req.query.addin === "1" },
-      process.env.JWT_SECRET!,
-      { expiresIn: DUREE_STATE_OAUTH },
-    );
+    const state = signerStateOAuth("microsoft-oauth", req.query.addin === "1", DUREE_STATE_OAUTH);
 
     const authCodeUrl = await microsoftClient.getAuthCodeUrl({
       scopes: microsoftScopes,
@@ -65,6 +69,9 @@ microsoftRouter.get("/auth/microsoft", async (req: Request, res: Response) => {
       "Erreur lors de la redirection vers microsoft auth, error : \n",
       err,
     );
+    // Complément Word : on revient prévenir le volet au lieu de laisser la
+    // fenêtre de dialogue sur le site.
+    if (req.query.addin === "1") return redirectAddin(res, { error: "microsoft_error" });
     return res.redirect(
       `${process.env.HOST_FRONT}?error=microsoft_redirect_error`,
     );
@@ -87,32 +94,30 @@ microsoftRouter.get(
     try {
       const { code, state, error, error_description } = req.query;
 
-      // Contrôle de tous les champs nécessaires dans la réponse avant de
-      // poursuivre sur la logique métier.
-      if (error) {
-        console.error("Microsoft OAuth error:", { error, error_description });
-        return res.redirect(`${FRONT}?error=microsoft_denied`);
-      }
-      if (!code) {
-        console.error("Code indisponible dans la réponse microsoft");
-        return res.redirect(`${FRONT}?error=microsoft_no_code`);
-      }
-
       // L'état doit être un jeton que NOUS avons signé et qui n'a pas expiré.
       // La signature suffit à écarter un state forgé ; l'expiration borne sa
       // durée de vie. (Le `code` Microsoft, lui, n'est de toute façon utilisable
       // qu'une fois.)
-      try {
-        const payload = jwt.verify(
-          typeof state === "string" ? state : "",
-          process.env.JWT_SECRET!,
-        ) as { purpose?: string; addin?: boolean };
-        addin = payload.addin === true;
-        if (payload.purpose !== "microsoft-oauth") {
-          return res.redirect(`${FRONT}?error=microsoft_invalid_state`);
-        }
-      } catch {
-        return res.redirect(`${FRONT}?error=microsoft_invalid_state`);
+      // Il est lu AVANT les contrôles ci-dessous : Microsoft le renvoie aussi
+      // en cas d'erreur, et c'est lui qui dit si la connexion vient du
+      // complément Word. Sans cela, une annulation laissait la fenêtre de
+      // dialogue sur le site et le volet Word n'était jamais prévenu.
+      const etat = lireStateOAuth(state, "microsoft-oauth");
+      addin = etat.addin;
+
+      // Contrôle de tous les champs nécessaires dans la réponse avant de
+      // poursuivre sur la logique métier. Côté site, les adresses de retour
+      // sont les mêmes qu'avant.
+      if (error) {
+        console.error("Microsoft OAuth error:", { error, error_description });
+        return erreur(`${FRONT}?error=microsoft_denied`, error === "access_denied" ? "annule" : "microsoft_error");
+      }
+      if (!code) {
+        console.error("Code indisponible dans la réponse microsoft");
+        return erreur(`${FRONT}?error=microsoft_no_code`, "microsoft_error");
+      }
+      if (!etat.ok) {
+        return erreur(`${FRONT}?error=microsoft_invalid_state`, "state-expire");
       }
 
       // Échange du code d'autorisation contre un token.

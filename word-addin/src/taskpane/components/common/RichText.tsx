@@ -97,15 +97,25 @@ function decouper(source: string): Bloc[] {
 /** Applique le gras, l'italique et le code sur une ligne. */
 function enrichir(texte: string, cle: string): React.ReactNode[] {
   // Un seul passage : on capture les trois marqueurs dans l'ordre de priorité.
-  const motif = /(\*\*[^*]+\*\*|`[^`]+`|(?<![*\w])\*[^*\n]+\*(?!\*))/g;
+  // Pas de « lookbehind » `(?<![*\w])` dans le motif : cette écriture est une
+  // erreur de syntaxe sur les Safari d'avant 16.4 (Word pour Mac sur un macOS
+  // ancien) et tout le volet y restait blanc. Le caractère précédent est
+  // contrôlé à la main ci-dessous, avec exactement le même résultat.
+  const motif = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*(?!\*))/g;
   const morceaux: React.ReactNode[] = [];
   let curseur = 0;
   let trouve: RegExpExecArray | null;
   let n = 0;
 
   while ((trouve = motif.exec(texte)) !== null) {
-    if (trouve.index > curseur) morceaux.push(texte.slice(curseur, trouve.index));
     const brut = trouve[0];
+    // Un « * » simple précédé d'un « * » ou d'une lettre n'ouvre pas un italique.
+    const italique = brut.charAt(0) === "*" && brut.charAt(1) !== "*";
+    if (italique && trouve.index > 0 && /[*\w]/.test(texte.charAt(trouve.index - 1))) {
+      motif.lastIndex = trouve.index + 1;
+      continue;
+    }
+    if (trouve.index > curseur) morceaux.push(texte.slice(curseur, trouve.index));
     const k = `${cle}-${n++}`;
     if (brut.startsWith("**")) {
       morceaux.push(<strong key={k}>{brut.slice(2, -2)}</strong>);
