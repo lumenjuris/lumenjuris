@@ -10,22 +10,17 @@ import {
   QuotaExceededError,
   saveChatConversation,
 } from "../../core/lumenService";
-import { getSelectionText } from "../../core/wordDocument";
 
 interface Props {
   onSessionExpired: (notice: Status) => void;
 }
-
-/** Longueur maximale d'un passage du document joint à une question. */
-const MAX_QUOTE = 4000;
 
 const newId = (): string => `word-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 /**
  * Chat juridique — le même que sur la plateforme (même route, même modèle,
  * mêmes conversations : celles ouvertes ici se retrouvent sur le site, et
- * inversement). En plus, dans Word : on peut joindre à sa question le passage
- * sélectionné dans le document.
+ * inversement).
  */
 const LegalChat: React.FC<Props> = ({ onSessionExpired }) => {
   const [conversations, setConversations] = React.useState<ChatConversation[]>([]);
@@ -123,20 +118,6 @@ const LegalChat: React.FC<Props> = ({ onSessionExpired }) => {
     }
   };
 
-  const quoteSelection = async () => {
-    setStatus(null);
-    try {
-      const selected = (await getSelectionText()).trim();
-      if (!selected) {
-        setStatus({ kind: "warn", text: "Sélectionnez d'abord du texte dans le document." });
-        return;
-      }
-      const quote = selected.length > MAX_QUOTE ? `${selected.slice(0, MAX_QUOTE)}…` : selected;
-      setInput((current) => `${current.trim() ? `${current.trim()}\n\n` : ""}Passage de mon document :\n« ${quote} »\n\n`);
-    } catch {
-      setStatus({ kind: "err", text: "Impossible de lire la sélection du document." });
-    }
-  };
 
   const bubble = (m: ChatMessage, i: number) => (
     <div key={i} className={`lj-chat-msg ${m.role}`}>
@@ -197,15 +178,6 @@ const LegalChat: React.FC<Props> = ({ onSessionExpired }) => {
           {sending ? "…" : "Envoyer"}
         </button>
       </div>
-      <button
-        type="button"
-        className="lj-logout lj-chat-quote"
-        title="Ajoute à votre question le texte que vous avez sélectionné dans le document."
-        onClick={quoteSelection}
-        disabled={sending}
-      >
-        + Citer le texte sélectionné dans Word
-      </button>
     </section>
   );
 };
