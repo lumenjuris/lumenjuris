@@ -6,6 +6,7 @@ import html as html_module
 import logging
 import os
 import re
+import threading
 import time
 import json
 import traceback
@@ -759,7 +760,38 @@ def _build_search_terms(clause_text: str, category: Optional[str] = None) -> Lis
     return out
 
 
+# Jetons d'accès PISTE gardés en mémoire. Chaque recherche de jurisprudence en
+# redemandait jusqu'à six (un par recherche, un par décision lue), soit autant
+# d'allers-retours avant la moindre réponse, alors qu'un jeton vaut une heure.
+# On le garde dix minutes : très en deçà de sa validité, donc jamais périmé.
+_DUREE_JETON_PISTE_S = 600
+_JETONS_PISTE: Dict[str, Any] = {}
+_VERROUS_JETONS_PISTE = {"judilibre": threading.Lock(), "legifrance": threading.Lock()}
+
+
+def _jeton_piste_en_memoire(nom: str, demander: Any) -> Optional[str]:
+    """Jeton encore valable en mémoire, sinon `demander()` — une seule demande à la fois par service."""
+    with _VERROUS_JETONS_PISTE[nom]:
+        garde = _JETONS_PISTE.get(nom)
+        if garde and garde[1] > time.monotonic():
+            return garde[0]
+        jeton = demander()
+        if jeton:
+            _JETONS_PISTE[nom] = (jeton, time.monotonic() + _DUREE_JETON_PISTE_S)
+        return jeton
+
+
 def _get_judilibre_token() -> Optional[str]:
+    """Token PISTE pour Judilibre (gardé dix minutes en mémoire)."""
+    return _jeton_piste_en_memoire("judilibre", _demander_jeton_judilibre)
+
+
+def _get_legifrance_token() -> Optional[str]:
+    """Token PISTE pour Légifrance (gardé dix minutes en mémoire)."""
+    return _jeton_piste_en_memoire("legifrance", _demander_jeton_legifrance)
+
+
+def _demander_jeton_judilibre() -> Optional[str]:
     """Récupère un token via PISTE pour Judilibre si identifiants fournis."""
     if not (JUDI_CLIENT_ID and JUDI_CLIENT_SECRET):
         return None
@@ -805,7 +837,7 @@ def _get_judilibre_token() -> Optional[str]:
         logger.warning(f"Judilibre token error: {e}")
     return None
 
-def _get_legifrance_token() -> Optional[str]:
+def _demander_jeton_legifrance() -> Optional[str]:
     """Récupère un token via PISTE pour Légifrance si identifiants fournis."""
     if not (LEGI_CLIENT_ID and LEGI_CLIENT_SECRET):
         return None

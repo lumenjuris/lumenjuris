@@ -48,6 +48,29 @@ export function wakeServer(): void {
   });
 }
 
+let lastEngineWake = 0;
+
+/**
+ * Réveille le moteur Python (une quinzaine de secondes de démarrage quand
+ * l'hébergeur l'a endormi) avant que l'utilisateur ne lance une action : la
+ * détection du contrat, l'analyse et la jurisprudence passent toutes par lui.
+ * Au plus une fois par minute. Appel direct et sans suite : un refus ici ne
+ * doit ni déconnecter l'utilisateur ni afficher d'erreur.
+ */
+export function wakeEngines(): void {
+  const token = getToken();
+  const now = Date.now();
+  if (!token || now - lastEngineWake < 60000) return;
+  lastEngineWake = now;
+  fetch(`${PROXY_BASE}/api/template/import/warmup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...CLIENT_SOURCE_HEADER, Authorization: `Bearer ${token}` },
+    body: "{}",
+  }).catch(() => {
+    /* best-effort */
+  });
+}
+
 const TOKEN_KEY = "lumen-addin-token";
 
 export class AuthError extends Error {}
@@ -334,8 +357,6 @@ export async function analyzeContract(content: string, context: AnalysisContext)
   const data = await post<{ success: boolean; clauses: ClauseRisk[] }>("/api/analyzer/analyze-contract", {
     content,
     context,
-    // Analyse par parties en parallèle côté relais : nettement plus rapide sur un long contrat.
-    fast: true,
   });
   return (data.clauses ?? []).map((clause, i) => ({
     ...clause,

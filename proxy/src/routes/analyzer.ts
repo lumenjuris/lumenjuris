@@ -7,7 +7,6 @@ import { getRecommendedClauses } from "../utils/recommendClause.js";
 import { detectContractWithAI } from "../utils/contractDetector.js";
 import { AnalysisContext } from "../services/aiAnalyser/types.js";
 import { analyzeContractWithAI } from "../services/aiAnalyser/aiAnalyzer.js";
-import { analyzeContractInParallel } from "../services/aiAnalyser/aiAnalyzerParallel.js";
 
 
 import { relayJsonToPython } from "../relay.js";
@@ -121,11 +120,9 @@ analyzerRouter.post("/detect-contract", auth, async (req, res) => {
 
 
 analyzerRouter.post("/analyze-contract", auth, async (req, res) => {
-    const { content, context, fast } = req.body as {
+    const { content, context } = req.body as {
         content?: string;
         context?: AnalysisContext;
-        /** Complément Word : contrat analysé par parties en parallèle, sans la détection annexe. */
-        fast?: boolean;
     };
     if (!content || typeof content !== "string") {
         res
@@ -147,16 +144,13 @@ analyzerRouter.post("/analyze-contract", auth, async (req, res) => {
     }
 
     try {
-        if (fast === true) {
-            // Le complément a déjà demandé la détection du contrat pour son
-            // formulaire et n'utilise pas `contractStructure` : on ne la refait pas.
-            const clauses = await analyzeContractInParallel(content, context, userId);
-            if (userId) await consumeQuota("analyzer", userId, 1);
-            void trackFeature("analyze_contract", userId);
-            res.json({ success: true, clauses });
-            return;
-        }
-
+        // Une seule analyse pour le site et le complément Word. Un mode
+        // « rapide » par passes parallèles a été essayé pour le complément :
+        // il ne gagnait du temps qu'en demandant à l'IA des justifications
+        // raccourcies (19 s au lieu de 50 sur 24 000 caractères). Avec les
+        // consignes complètes, les passes ne gagnent presque rien (40 à 47 s)
+        // et relèvent deux fois plus de clauses. Il a été retiré.
+        //
         // Les deux appels IA ne dépendent pas l'un de l'autre : lancés ensemble,
         // l'attente est celle du plus long au lieu de leur somme.
         const [clauses, contractStructure] = await Promise.all([

@@ -24,6 +24,9 @@ const GROUPES: { key: "obligatoire" | "recommande" | "optionnel"; label: string 
  */
 const VariablesForm: React.FC<Props> = ({ draft, inserting, onInsert, kicker = "Contrat rédigé", hints }) => {
   const [values, setValues] = React.useState<Record<string, string>>({});
+  // Deux formulaires peuvent coexister (rédaction gardée en mémoire + modèle
+  // affiché) : chaque champ a un identifiant propre à son formulaire.
+  const formId = React.useId();
   const [showOptional, setShowOptional] = React.useState(false);
 
   const byGroup = (key: string): DraftVariable[] =>
@@ -66,11 +69,11 @@ const VariablesForm: React.FC<Props> = ({ draft, inserting, onInsert, kicker = "
               ) : (
                 vars.map((v) => (
                   <div key={v.id}>
-                    <label className="lj-label" htmlFor={`lj-var-${v.id}`}>
+                    <label className="lj-label" htmlFor={`lj-var-${formId}-${v.id}`}>
                       {v.label}
                     </label>
                     <input
-                      id={`lj-var-${v.id}`}
+                      id={`lj-var-${formId}-${v.id}`}
                       className="lj-input"
                       value={values[v.id] ?? ""}
                       placeholder={hints?.[v.id] ? `Ex : ${hints[v.id]}` : undefined}

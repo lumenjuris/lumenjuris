@@ -909,11 +909,16 @@ Question : {req.question}
 Réponds de manière claire, structurée et professionnelle en 3-4 paragraphes maximum.
 Si la question concerne les risques, identifie les principaux points d'attention juridiques.
 Si la question demande des améliorations, propose des reformulations concrètes."""
-    response = _openai_client.chat.completions.create(
-        model="gpt-4o",
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.3,
-        max_tokens=500,
+    # Dans un fil à part : appelé tel quel dans une route `async`, l'appel
+    # bloquait tout le moteur (toutes les demandes de tous les utilisateurs)
+    # jusqu'à la réponse d'OpenAI.
+    response = await run_in_threadpool(
+        lambda: _openai_client.chat.completions.create(
+            model="gpt-4o",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3,
+            max_tokens=500,
+        )
     )
     answer = response.choices[0].message.content.strip()
     return {
@@ -1122,7 +1127,10 @@ async def openai_chat(req: OpenAIChatRequest):
     if req.response_format:
         params["response_format"] = req.response_format
     try:
-        response = _openai_client.chat.completions.create(**params)
+        # Dans un fil à part : appelé tel quel dans une route `async`, l'appel
+        # bloquait tout le moteur jusqu'à la réponse d'OpenAI (cette route sert
+        # les recommandations, la détection de contrat, l'analyse de marché…).
+        response = await run_in_threadpool(lambda: _openai_client.chat.completions.create(**params))
         content = response.choices[0].message.content
         return {
             "content": content,

@@ -3,6 +3,7 @@ import { AnalysisContext, ClauseAI, ClauseRisk, JurisprudenceCase, Recommendatio
 import { fetchClauseDetail, fetchJurisprudence, fetchRecommendations, askQuestion } from "../../core/lumenService";
 import RichText from "../common/RichText";
 import { applyRecommendationTracked } from "../../core/wordDocument";
+import { cached, ClauseCacheEntry } from "../../core/clauseCache";
 import StatusMessage, { Status, TRACKED_OK, TRACKED_UNSUPPORTED } from "../common/StatusMessage";
 
 type Tab = "overview" | "cases" | "question";
@@ -13,6 +14,8 @@ interface Props {
   onApplied?: (clauseId: string) => void;
   /** Contexte de l'analyse (type de contrat, rôle…) : des recommandations adaptées à la situation. */
   context?: AnalysisContext;
+  /** Réponses déjà obtenues pour cette clause pendant l'analyse en cours. */
+  cache?: ClauseCacheEntry;
 }
 
 const riskBadge = (score: number): { label: string; css: string } =>
@@ -28,7 +31,10 @@ const riskBadge = (score: number): { label: string; css: string } =>
  * Question), adaptée au volet Word : les recommandations s'appliquent
  * directement dans le document, en suivi des modifications.
  */
-const ClauseDetail: React.FC<Props> = ({ clause, onClose, onApplied, context }) => {
+const ClauseDetail: React.FC<Props> = ({ clause, onClose, onApplied, context, cache }) => {
+  // Sans mémoire fournie : une entrée propre à cette fiche (aucune réutilisation).
+  const localEntry = React.useRef<ClauseCacheEntry>({});
+  const entry = cache ?? localEntry.current;
   const [tab, setTab] = React.useState<Tab>("overview");
   const [ai, setAi] = React.useState<ClauseAI | null>(null);
   const [recommendations, setRecommendations] = React.useState<Recommendation[] | null>(null);
@@ -51,11 +57,12 @@ const ClauseDetail: React.FC<Props> = ({ clause, onClose, onApplied, context }) 
     setAnswer(null);
     setStatus(null);
 
-    fetchClauseDetail(clause)
+    // Réponses déjà obtenues pour cette clause : reprises telles quelles (voir clauseCache).
+    cached(entry, "detail", () => fetchClauseDetail(clause), (detail) => Array.isArray(detail?.issues))
       .then((detail) => !cancelled && setAi(detail))
       .catch((e) => !cancelled && setAi({ ...emptyAI, error: `Détail IA indisponible : ${String(e)}` }));
 
-    fetchRecommendations(clause, context)
+    cached(entry, "recommendations", () => fetchRecommendations(clause, context), (recos) => recos.length > 0)
       .then((recos) => !cancelled && setRecommendations(recos))
       .catch(() => !cancelled && setRecommendations([]));
 
@@ -70,11 +77,12 @@ const ClauseDetail: React.FC<Props> = ({ clause, onClose, onApplied, context }) 
   // Chaque recherche a son numéro : la réponse d'une recherche remplacée
   // (autre clause, « Réessayer ») est ignorée.
   const casesRun = React.useRef(0);
-  const loadCases = React.useCallback(() => {
+  // `force` : ignore la réponse en mémoire (boutons « Réessayer »).
+  const loadCases = React.useCallback((force = false) => {
     const run = ++casesRun.current;
     setCases(null);
     setCasesError(null);
-    fetchJurisprudence(clause)
+    cached(entry, "cases", () => fetchJurisprudence(clause), (items) => items.length > 0, force)
       .then((items) => run === casesRun.current && setCases(items))
       .catch((e) => {
         if (run !== casesRun.current) return;
@@ -233,14 +241,14 @@ const ClauseDetail: React.FC<Props> = ({ clause, onClose, onApplied, context }) 
           ) : casesError ? (
             <>
               <div className="lj-status err">La recherche de jurisprudence n'a pas abouti. {casesError}</div>
-              <button className="lj-btn secondary small" style={{ marginTop: 8 }} onClick={loadCases}>
+              <button className="lj-btn secondary small" style={{ marginTop: 8 }} onClick={() => loadCases(true)}>
                 Réessayer
               </button>
             </>
           ) : cases.length === 0 ? (
             <>
               <p className="lj-muted">Aucune décision trouvée pour cette clause.</p>
-              <button className="lj-btn secondary small" onClick={loadCases}>
+              <button className="lj-btn secondary small" onClick={() => loadCases(true)}>
                 Relancer la recherche
               </button>
             </>

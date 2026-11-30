@@ -1,10 +1,9 @@
-import { pythonHeaders } from "../../config.js";
+import { callGpt5 } from "../../utils/openaiResponses.js";
 import type { ClauseRisk, AnalysisContext } from "./types.js";
 import { buildClauseExtractionPromptForAI } from "./buildingPrompt.js";
 import { parseAIResponse } from "./parsingData.js";
 
 const IS_PROD = process.env.NODE_ENV === "production";
-const BACKEND_URL = IS_PROD ? process.env.BACKEND_URL : "http://127.0.0.1:5678";
 const BACKNODE_URL = IS_PROD
   ? process.env.BACKNODE_URL
   : "http://localhost:3020";
@@ -60,31 +59,29 @@ async function logTokens(
   }
 }
 
+/** L'analyse d'un très long contrat en un seul appel peut durer plusieurs minutes. */
+const DELAI_ANALYSE_MS = 10 * 60 * 1000;
+
+/**
+ * Appel du modèle d'analyse (gpt-5.2, sans raisonnement, verbosité basse).
+ *
+ * Le nom date du temps où l'appel passait toujours par le moteur Python. Il
+ * passe désormais par callGpt5 : même message système, même modèle, mêmes
+ * réglages — le modèle reçoit exactement la même demande — mais le relais
+ * appelle OpenAI directement quand il a sa clé. En ligne, le moteur Python ne
+ * traite que 2 demandes à la fois (toutes fonctions et tous utilisateurs
+ * confondus) et met une quinzaine de secondes à se réveiller : l'analyse
+ * attendait derrière lui sans que cela change rien à la réponse. Sans clé dans
+ * le relais, l'appel passe par le moteur Python comme avant.
+ */
 export async function callPythonOpenAi(
   prompt: string,
   userId?: number,
 ): Promise<string> {
-  const r = await fetch(`${BACKEND_URL}/openai-chat-5`, {
-    method: "POST",
-    headers: pythonHeaders(),
-    body: JSON.stringify({
-      prompt,
-      reasoning: "none",
-      verbosity: "low",
-      model: "gpt-5.2",
-    }),
-  });
-
-  if (!r.ok) throw new Error(`Python backend error ${r.status}`);
-
-  const data = (await r.json()) as {
-    content?: string;
-    openai_tokens?: {
-      model?: string;
-      input_tokens?: number;
-      output_tokens?: number;
-    };
-  };
+  const data = await callGpt5(
+    { prompt, model: "gpt-5.2", reasoning: "none", verbosity: "low" },
+    DELAI_ANALYSE_MS,
+  );
 
   if (data.openai_tokens?.model) {
     void logTokens(

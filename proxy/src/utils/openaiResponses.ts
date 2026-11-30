@@ -28,12 +28,27 @@ export interface Gpt5Response {
   openai_tokens?: { model: string; input_tokens: number; output_tokens: number };
 }
 
-export async function callGpt5(req: Gpt5Request): Promise<Gpt5Response> {
+/**
+ * @param timeoutMs Délai maximal de l'appel. 3 minutes par défaut ; l'analyse
+ *   d'un très long contrat en un seul appel peut le dépasser et en demande plus.
+ */
+export async function callGpt5(req: Gpt5Request, timeoutMs: number = TIMEOUT_MS): Promise<Gpt5Response> {
   const apiKey = process.env.OPENAI_API_KEY;
-  return apiKey ? callOpenAiDirectly(req, apiKey) : callThroughPython(req);
+  if (!apiKey) return callThroughPython(req, timeoutMs);
+  try {
+    return await callOpenAiDirectly(req, apiKey, timeoutMs);
+  } catch (error) {
+    // Clé du relais refusée par OpenAI (expirée, révoquée) : la même demande
+    // repart par le moteur Python, qui a sa propre clé, plutôt que d'échouer.
+    if (/^OpenAI (401|403)\b/.test((error as Error)?.message ?? "")) {
+      console.error("[openai] clé du relais refusée, passage par le moteur Python");
+      return callThroughPython(req, timeoutMs);
+    }
+    throw error;
+  }
 }
 
-async function callOpenAiDirectly(req: Gpt5Request, apiKey: string): Promise<Gpt5Response> {
+async function callOpenAiDirectly(req: Gpt5Request, apiKey: string, timeoutMs: number): Promise<Gpt5Response> {
   const body: Record<string, unknown> = {
     model: req.model,
     input: [
@@ -53,7 +68,7 @@ async function callOpenAiDirectly(req: Gpt5Request, apiKey: string): Promise<Gpt
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
@@ -82,12 +97,12 @@ async function callOpenAiDirectly(req: Gpt5Request, apiKey: string): Promise<Gpt
   };
 }
 
-async function callThroughPython(req: Gpt5Request): Promise<Gpt5Response> {
+async function callThroughPython(req: Gpt5Request, timeoutMs: number): Promise<Gpt5Response> {
   const res = await fetch(`${BACKEND_URL}/openai-chat-5`, {
     method: "POST",
     headers: pythonHeaders(),
     body: JSON.stringify(req),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`Python openai-chat-5 ${res.status}`);
   const data = (await res.json()) as Partial<Gpt5Response>;

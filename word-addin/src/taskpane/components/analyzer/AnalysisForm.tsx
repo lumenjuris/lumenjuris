@@ -8,6 +8,12 @@ interface Props {
   analyzing: boolean;
   status: Status | null;
   onSubmit: (context: AnalysisContext) => void;
+  /**
+   * Contexte de la dernière analyse de CE document : le formulaire le reprend
+   * tel quel, sans redemander à l'IA de reconnaître le contrat (elle répondrait
+   * la même chose et écraserait ce que l'utilisateur avait corrigé).
+   */
+  initialContext?: AnalysisContext;
 }
 
 /** Placeholder adaptatif de la mission — repris du formulaire plateforme. */
@@ -33,16 +39,20 @@ function getMissionPlaceholder(contractType: string): string {
  * la plateforme). Tous les champs sont présentés directement, pré-remplis par
  * l'IA (/api/analyzer/detect-contract) dès l'ouverture, puis l'analyse se lance ici même.
  */
-const AnalysisForm: React.FC<Props> = ({ documentText, analyzing, status, onSubmit }) => {
-  const [context, setContext] = React.useState<AnalysisContext>({ ...DEFAULT_CONTEXT });
+const AnalysisForm: React.FC<Props> = ({ documentText, analyzing, status, onSubmit, initialContext }) => {
+  const [context, setContext] = React.useState<AnalysisContext>(() => ({ ...(initialContext ?? DEFAULT_CONTEXT) }));
   const [detecting, setDetecting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  // Lu au moment où le document change : tant qu'un contexte est fourni pour
+  // ce document, la détection n'est pas relancée.
+  const contextRestored = React.useRef(false);
+  contextRestored.current = Boolean(initialContext);
 
   const isEquitable = context.interestOrientation === "balanced";
 
   // Détection IA au chargement pour pré-remplir le formulaire (comme la plateforme).
   React.useEffect(() => {
-    if (!documentText || documentText.length < 100) return undefined;
+    if (!documentText || documentText.length < 100 || contextRestored.current) return undefined;
     let active = true;
     setDetecting(true);
     detectContract(documentText)
