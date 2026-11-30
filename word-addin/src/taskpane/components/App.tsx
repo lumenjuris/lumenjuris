@@ -4,7 +4,6 @@ import { Menus, Page } from "./menu/Menus";
 import Analyzer from "./analyzer/Analyzer";
 import ContractGeneration from "./contractGeneration/ContractGeneration";
 import TemplateLibrary from "./templates/TemplateLibrary";
-import TemplateImport from "./templates/TemplateImport";
 import LegalChat from "./chat/LegalChat";
 import { Status } from "./common/StatusMessage";
 import { clearToken, getToken, wakeEngines } from "../core/lumenService";
@@ -95,10 +94,7 @@ const App: React.FC = () => {
         </div>
       )}
       {currentPage === "templateLibrary" && (
-        <TemplateLibrary onSessionExpired={signOut} onImport={() => openPage("templateImport")} />
-      )}
-      {currentPage === "templateImport" && (
-        <TemplateImport onSessionExpired={signOut} onOpenLibrary={() => openPage("templateLibrary")} />
+        <TemplateLibrary onSessionExpired={signOut} />
       )}
     </main>
   );

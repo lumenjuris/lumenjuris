@@ -34,6 +34,15 @@ const LegalChat: React.FC<Props> = ({ onSessionExpired }) => {
   const [sending, setSending] = React.useState(false);
   const [status, setStatus] = React.useState<Status | null>(null);
   const bottomRef = React.useRef<HTMLDivElement>(null);
+  const inputRef = React.useRef<HTMLTextAreaElement>(null);
+
+  // Le champ tient sur une ligne et grandit avec le texte (jusqu'à la limite fixée par le style).
+  React.useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, [input]);
 
   const active = conversations.filter((c) => c.id === activeId)[0] || null;
   const messages = active ? active.messages : [];
@@ -119,7 +128,7 @@ const LegalChat: React.FC<Props> = ({ onSessionExpired }) => {
     try {
       const selected = (await getSelectionText()).trim();
       if (!selected) {
-        setStatus({ kind: "warn", text: "Sélectionnez d'abord un passage dans le document." });
+        setStatus({ kind: "warn", text: "Sélectionnez d'abord du texte dans le document." });
         return;
       }
       const quote = selected.length > MAX_QUOTE ? `${selected.slice(0, MAX_QUOTE)}…` : selected;
@@ -137,7 +146,7 @@ const LegalChat: React.FC<Props> = ({ onSessionExpired }) => {
 
   return (
     <section className="lj-chat" aria-label="Chat juridique">
-      <div className="lj-chat-bar">
+      {conversations.length > 0 && (
         <select
           className="lj-input lj-chat-select"
           aria-label="Conversation"
@@ -155,14 +164,9 @@ const LegalChat: React.FC<Props> = ({ onSessionExpired }) => {
             </option>
           ))}
         </select>
-      </div>
+      )}
 
-      {messages.length === 0 && !sending ? (
-        <div className="lj-chat-empty">
-          <strong>Un doute juridique ?</strong>
-          <span>Posez votre question sur le droit du travail, vos contrats ou la jurisprudence française.</span>
-        </div>
-      ) : (
+      {(messages.length > 0 || sending) && (
         <div className="lj-chat-thread" aria-live="polite">
           {messages.map(bubble)}
           {sending && <div className="lj-chat-msg bot lj-muted">Réponse en cours…</div>}
@@ -174,10 +178,11 @@ const LegalChat: React.FC<Props> = ({ onSessionExpired }) => {
 
       <div className="lj-chat-form">
         <textarea
+          ref={inputRef}
           className="lj-textarea"
-          rows={3}
+          rows={1}
           aria-label="Votre question"
-          placeholder="Posez votre question…"
+          placeholder="Votre question juridique…"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -188,16 +193,19 @@ const LegalChat: React.FC<Props> = ({ onSessionExpired }) => {
           }}
           disabled={sending}
         />
-        <div className="lj-chat-actions">
-          <button type="button" className="lj-btn secondary small" onClick={quoteSelection} disabled={sending}>
-            Joindre la sélection
-          </button>
-          <button type="button" className="lj-btn small" onClick={send} disabled={sending || !input.trim()}>
-            {sending ? "Envoi…" : "Envoyer"}
-          </button>
-        </div>
-        <p className="lj-muted lj-chat-note">Réponses basées sur le Code du travail et la jurisprudence française.</p>
+        <button type="button" className="lj-btn small" onClick={send} disabled={sending || !input.trim()}>
+          {sending ? "…" : "Envoyer"}
+        </button>
       </div>
+      <button
+        type="button"
+        className="lj-logout lj-chat-quote"
+        title="Ajoute à votre question le texte que vous avez sélectionné dans le document."
+        onClick={quoteSelection}
+        disabled={sending}
+      >
+        + Citer le texte sélectionné dans Word
+      </button>
     </section>
   );
 };

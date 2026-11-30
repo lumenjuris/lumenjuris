@@ -5,6 +5,7 @@ import { AuthError } from "../../core/lumenService";
 import { ContractDraft, TemplateMeta } from "../../core/types";
 import { deleteTemplate, getTemplate, listFields, listTemplates, templateToDraft } from "../../core/templateService";
 import { insertContract } from "../../core/wordDocument";
+import TemplateImport from "./TemplateImport";
 
 /**
  * « Bibliothèque de modèles » de la plateforme, adaptée à Word : utiliser un
@@ -17,8 +18,6 @@ type Step = "list" | "fill" | "done";
 
 interface Props {
   onSessionExpired: (notice: Status) => void;
-  /** Ouvre « Importer un modèle ». */
-  onImport: () => void;
 }
 
 const formatDate = (iso: string): string => {
@@ -26,7 +25,9 @@ const formatDate = (iso: string): string => {
   return isNaN(date.getTime()) ? "" : date.toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
 };
 
-const TemplateLibrary: React.FC<Props> = ({ onSessionExpired, onImport }) => {
+const TemplateLibrary: React.FC<Props> = ({ onSessionExpired }) => {
+  // Import du document ouvert en cours : la liste s'efface le temps de l'import.
+  const [importing, setImporting] = React.useState(false);
   const [step, setStep] = React.useState<Step>("list");
   const [templates, setTemplates] = React.useState<TemplateMeta[] | null>(null);
   const [query, setQuery] = React.useState("");
@@ -137,10 +138,6 @@ const TemplateLibrary: React.FC<Props> = ({ onSessionExpired, onImport }) => {
       <div className="lj-auth-card">
         <h3>Contrat inséré</h3>
         <StatusMessage status={status} />
-        <p className="lj-muted" style={{ margin: "8px 0 10px" }}>
-          Le contrat a été inséré à l'emplacement du curseur. Vous pouvez ensuite l'analyser depuis « Analyser un
-          contrat ».
-        </p>
         <button type="button" className="lj-btn-brand" onClick={backToList}>
           Retour à mes modèles
         </button>
@@ -155,11 +152,18 @@ const TemplateLibrary: React.FC<Props> = ({ onSessionExpired, onImport }) => {
   );
 
   return (
+    <>
+    <TemplateImport
+      onSessionExpired={onSessionExpired}
+      onBusyChange={setImporting}
+      onImported={(name) => {
+        load();
+        setStatus({ kind: "ok", text: `Modèle « ${name} » enregistré.` });
+      }}
+    />
+    {!importing && (
     <div className="lj-auth-card">
       <h3>Mes modèles</h3>
-      <p className="lj-muted" style={{ margin: "0 0 10px" }}>
-        Choisissez un modèle : il est inséré à l'emplacement du curseur, avec ses champs à remplir.
-      </p>
 
       {templates && templates.length > 4 && (
         <input className="lj-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Rechercher un modèle" />
@@ -168,7 +172,7 @@ const TemplateLibrary: React.FC<Props> = ({ onSessionExpired, onImport }) => {
       {!templates ? (
         <p className="lj-muted">Chargement de vos modèles…</p>
       ) : templates.length === 0 ? (
-        <p className="lj-muted">Vous n'avez pas encore de modèle. Importez le document ouvert pour créer le premier.</p>
+        <p className="lj-muted">Aucun modèle pour l'instant.</p>
       ) : shown.length === 0 ? (
         <p className="lj-muted">Aucun modèle ne correspond à « {query.trim()} ».</p>
       ) : (
@@ -209,15 +213,10 @@ const TemplateLibrary: React.FC<Props> = ({ onSessionExpired, onImport }) => {
         ))
       )}
 
-      <button type="button" className="lj-choice" style={{ marginTop: 10, marginBottom: 0 }} onClick={onImport}>
-        <span>
-          <strong>Importer un modèle</strong>
-          <small>Transformer le document ouvert en modèle réutilisable.</small>
-        </span>
-        <span aria-hidden="true">›</span>
-      </button>
       <StatusMessage status={status} />
     </div>
+    )}
+    </>
   );
 };
 

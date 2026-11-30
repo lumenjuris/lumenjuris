@@ -2,7 +2,7 @@ import * as React from "react";
 import { FiChevronRight, FiEdit3, FiLayers, FiMessageSquare, FiSearch } from "react-icons/fi";
 
 /** Vues accessibles depuis le menu ("" = accueil : choix de l'outil). */
-export type Page = "" | "analyzer" | "generateurContract" | "templateLibrary" | "templateImport" | "chatJuridique";
+export type Page = "" | "analyzer" | "generateurContract" | "templateLibrary" | "chatJuridique";
 
 interface MenusProps {
   currentPage: Page;
@@ -25,7 +25,7 @@ const ITEMS: { page: Exclude<Page, "">; label: string; description: string; icon
   {
     page: "templateLibrary",
     label: "Créer un contrat depuis un modèle",
-    description: "Insérer un de vos modèles de contrat et remplir ses champs.",
+    description: "Insérer un de vos modèles, ou faire un modèle du document ouvert.",
     icon: <FiLayers />,
   },
   {
@@ -35,12 +35,6 @@ const ITEMS: { page: Exclude<Page, "">; label: string; description: string; icon
     icon: <FiMessageSquare />,
   },
 ];
-
-/** Écrans atteints depuis un outil, sans entrée à eux sur l'accueil. */
-const SOUS_ECRANS: Partial<Record<Page, string>> = {
-  // L'import se lance depuis « Créer un contrat depuis un modèle ».
-  templateImport: "Importer un modèle",
-};
 
 /**
  * Menu principal. Accueil (juste après la connexion) : une seule question et
@@ -74,7 +68,7 @@ export const Menus = ({ currentPage, setCurrentPage }: MenusProps) => {
   }
 
   const item = ITEMS.find((entry) => entry.page === currentPage);
-  const current = item ? item.label : SOUS_ECRANS[currentPage];
+  const current = item ? item.label : "";
 
   return (
     <nav className="lj-menu-tabs" aria-label="Outils Lumen Juris">

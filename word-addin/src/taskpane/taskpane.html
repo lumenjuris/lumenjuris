@@ -357,13 +357,14 @@
         .lj-choice:disabled { opacity: 0.5; cursor: default; }
         .lj-choice strong { display: block; font-size: 12.5px; }
         .lj-choice small { display: block; margin-top: 2px; font-size: 11px; color: #64748b; font-weight: 400; }
-        .lj-gen-examples { display: flex; flex-wrap: wrap; gap: 6px; margin: -2px 0 10px; }
+        .lj-gen-examples { display: flex; flex-wrap: nowrap; gap: 6px; margin: -2px 0 10px; overflow: hidden; }
+        .lj-gen-examples button { white-space: nowrap; }
         .lj-gen-examples button {
             border: 1px solid var(--lj-line); background: var(--lj-brand-bg); color: #475569;
             border-radius: 999px; padding: 3px 9px; font: 500 11px var(--lj-font); cursor: pointer;
         }
         .lj-gen-examples button:hover { border-color: var(--lj-brand); color: var(--lj-brand); }
-        .lj-gen-check { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; font-size: 12px; color: #475569; cursor: pointer; }
+        .lj-gen-check { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; font-size: 12px; color: #475569; cursor: pointer; white-space: nowrap; }
         .lj-gen-nav { display: flex; justify-content: space-between; margin-top: 12px; }
         .lj-gen-group { border: none; padding: 0; margin: 10px 0 0; }
         .lj-gen-group legend { padding: 0; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; }
@@ -425,19 +426,18 @@
         .lj-case a:hover { text-decoration: underline; }
 
         /* Chat juridique */
-        .lj-chat-bar { margin-top: 10px; }
+        .lj-chat { margin-top: 10px; }
         .lj-chat-select { margin-bottom: 8px; }
-        .lj-chat-empty { display: flex; flex-direction: column; gap: 4px; padding: 18px 12px; margin-bottom: 8px; text-align: center; background: #ffffff; border: 1px solid var(--lj-line); border-radius: 8px; }
-        .lj-chat-empty strong { font-size: 14px; }
-        .lj-chat-empty span { color: #64748b; font-size: 12px; }
         .lj-chat-thread { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
         .lj-chat-msg { max-width: 92%; padding: 8px 10px; border-radius: 10px; font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
         .lj-chat-msg.user { align-self: flex-end; background: var(--lj-brand); color: #ffffff; white-space: pre-wrap; }
         .lj-chat-msg.bot { align-self: flex-start; background: #ffffff; border: 1px solid var(--lj-line); }
         .lj-chat-msg.error { align-self: flex-start; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
-        .lj-chat-form { margin-top: 8px; }
-        .lj-chat-actions { display: flex; justify-content: space-between; gap: 6px; }
-        .lj-chat-note { margin: 8px 0 0; font-size: 11px; text-align: center; }
+        .lj-chat-form { display: flex; align-items: flex-end; gap: 6px; margin-top: 8px; }
+        .lj-chat-form .lj-textarea { flex: 1; min-width: 0; margin-bottom: 0; min-height: 32px; max-height: 130px; resize: none; }
+        .lj-chat-quote { margin-top: 6px; padding-left: 0; }
+        .lj-tpl-import { display: flex; align-items: center; gap: 6px; }
+        .lj-tpl-import .lj-input { flex: 1; min-width: 0; margin-bottom: 0; }
     </style>
 </head>
 

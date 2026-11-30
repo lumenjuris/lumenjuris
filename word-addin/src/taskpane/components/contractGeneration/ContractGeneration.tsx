@@ -31,10 +31,11 @@ interface Props {
   onSessionExpired: (notice: Status) => void;
 }
 
+// Suggestions : un mot sur le bouton (elles tiennent sur une ligne), l'intitulé complet dans le champ.
 const EXEMPLES = [
-  "Contrat de prestation de services informatiques",
-  "Accord de confidentialité entre deux sociétés",
-  "Contrat de mission freelance",
+  { court: "Prestation", titre: "Contrat de prestation de services informatiques" },
+  { court: "Confidentialité", titre: "Accord de confidentialité entre deux sociétés" },
+  { court: "Freelance", titre: "Contrat de mission freelance" },
 ];
 
 const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
@@ -262,22 +263,20 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
   if (step === "title") {
     return (
       <div className="lj-auth-card">
-        <h3>Créer un contrat</h3>
-        <p className="lj-muted" style={{ margin: "0 0 10px" }}>
-          Décrivez le contrat souhaité : il est rédigé par l'IA puis inséré à l'emplacement du curseur.
-        </p>
-        <label className="lj-label" htmlFor="lj-gen-title">Quel contrat souhaitez-vous créer ?</label>
+        <label className="lj-label" htmlFor="lj-gen-title" style={{ marginTop: 0 }}>
+          Quel contrat souhaitez-vous créer ?
+        </label>
         <input
           id="lj-gen-title"
           className="lj-input"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder={`Ex : ${EXEMPLES[0]}`}
+          placeholder={`Ex : ${EXEMPLES[0].titre}`}
         />
         <div className="lj-gen-examples">
           {EXEMPLES.map((ex) => (
-            <button key={ex} type="button" onClick={() => setTitle(ex)}>
-              {ex}
+            <button key={ex.court} type="button" title={ex.titre} onClick={() => setTitle(ex.titre)}>
+              {ex.court}
             </button>
           ))}
         </div>
@@ -296,20 +295,30 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
 
         <label className="lj-gen-check">
           <input type="checkbox" checked={includeRgpd} onChange={(e) => setIncludeRgpd(e.target.checked)} />
-          Inclure un article RGPD (protection des données personnelles)
+          Inclure un article RGPD
         </label>
 
-        <button type="button" className="lj-choice" disabled={!canStart} onClick={() => void generate("title")}>
+        <button
+          type="button"
+          className="lj-choice"
+          disabled={!canStart}
+          title="Rédigé tout de suite à partir de l'intitulé et de vos précisions."
+          onClick={() => void generate("title")}
+        >
           <span>
             <strong>Générer maintenant</strong>
-            <small>Rédigé tout de suite à partir de l'intitulé et de vos précisions.</small>
           </span>
           <span aria-hidden="true">›</span>
         </button>
-        <button type="button" className="lj-choice" disabled={!canStart} onClick={() => void startGuided()}>
+        <button
+          type="button"
+          className="lj-choice"
+          disabled={!canStart}
+          title="Quelques questions simples pour un contrat sur mesure."
+          onClick={() => void startGuided()}
+        >
           <span>
-            <strong>Personnaliser davantage</strong>
-            <small>Quelques questions simples pour un contrat sur mesure.</small>
+            <strong>Répondre à quelques questions</strong>
           </span>
           <span aria-hidden="true">›</span>
         </button>
@@ -376,7 +385,6 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
           kicker="Contrat inséré"
           submitLabel="Mettre à jour le document"
           busyLabel="Mise à jour…"
-          help="Remplissez ce que vous savez : chaque champ est écrit dans le contrat, partout où il apparaît."
         />
         <button type="button" className="lj-logout" onClick={restart}>
           Créer un autre contrat
@@ -390,10 +398,6 @@ const ContractGeneration: React.FC<Props> = ({ onSessionExpired }) => {
     <div className="lj-auth-card">
       <h3>Contrat inséré</h3>
       <StatusMessage status={status} />
-      <p className="lj-muted" style={{ margin: "8px 0 10px" }}>
-        Relisez le contrat dans le document. Vous pouvez ensuite l'analyser (« Analyser un contrat ») ou en faire
-        un modèle réutilisable (« Importer un modèle »).
-      </p>
       <button type="button" className="lj-btn-brand" onClick={restart}>
         Créer un autre contrat
       </button>

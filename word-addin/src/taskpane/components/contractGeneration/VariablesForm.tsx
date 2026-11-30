@@ -40,7 +40,7 @@ const VariablesForm: React.FC<Props> = ({
   onValuesChange,
   submitLabel = "Insérer dans le document",
   busyLabel = "Insertion…",
-  help = "Remplissez ce que vous savez déjà. Les champs vides resteront repérés entre crochets dans le document.",
+  help,
 }) => {
   const [own, setOwn] = React.useState<Record<string, string>>({});
   const values = controlled ?? own;

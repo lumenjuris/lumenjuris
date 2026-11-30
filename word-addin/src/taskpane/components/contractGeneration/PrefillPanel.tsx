@@ -90,9 +90,6 @@ const PrefillPanel: React.FC<Props> = ({ variables, onFill, disabled }) => {
   return (
     <div className="lj-auth-card">
       <p className="lj-gen-kicker">Préremplir</p>
-      <p className="lj-muted" style={{ margin: "0 0 8px" }}>
-        Remplissez les champs d'une société en un clic, depuis votre fiche ou le registre officiel.
-      </p>
       {parties.map((partie) => {
         const etat = etatDe(partie.prefixe);
         const occupe = disabled || etat.kind === "busy";

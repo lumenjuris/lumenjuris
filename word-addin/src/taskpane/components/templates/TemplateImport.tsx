@@ -7,18 +7,20 @@ import { getDocumentAsDocxBase64, getDocumentFilename } from "../../core/wordDoc
 
 /**
  * « Importer un modèle » de la plateforme, adapté à Word : le document importé
- * est celui qui est ouvert, il n'y a pas de fichier à déposer.
+ * est celui qui est ouvert, il n'y a pas de fichier à déposer. Affiché en tête
+ * de « Mes modèles » : un nom, un bouton.
  *  form    — nom du modèle ;
  *  working — lecture du document puis repérage des champs par l'IA ;
- *  review  — champs repérés, à conserver ou non ;
- *  done    — modèle enregistré dans la bibliothèque.
+ *  review  — champs repérés, à conserver ou non ; une fois enregistré, retour à la liste.
  */
-type Step = "form" | "working" | "review" | "done";
+type Step = "form" | "working" | "review";
 
 interface Props {
   onSessionExpired: (notice: Status) => void;
-  /** Ouvre la bibliothèque (« Mes modèles »). */
-  onOpenLibrary: () => void;
+  /** Le modèle vient d'être enregistré dans la bibliothèque. */
+  onImported: (name: string) => void;
+  /** Un import est en cours (lecture, choix des champs) : la liste des modèles s'efface. */
+  onBusyChange: (busy: boolean) => void;
 }
 
 /** « contrat_prestation-v2.docx » → « contrat prestation v2 ». */
@@ -29,7 +31,7 @@ const nameFromFilename = (filename: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
-const TemplateImport: React.FC<Props> = ({ onSessionExpired, onOpenLibrary }) => {
+const TemplateImport: React.FC<Props> = ({ onSessionExpired, onImported, onBusyChange }) => {
   const [step, setStep] = React.useState<Step>("form");
   const [name, setName] = React.useState(() => {
     const fromFile = nameFromFilename(getDocumentFilename());
@@ -47,6 +49,11 @@ const TemplateImport: React.FC<Props> = ({ onSessionExpired, onOpenLibrary }) =>
 
   // Réveille le service de lecture pendant que l'utilisateur nomme son modèle.
   React.useEffect(() => warmupImport(), []);
+
+  React.useEffect(() => {
+    onBusyChange(step !== "form");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
 
   const fields: TemplateField[] = React.useMemo(() => (structure ? listFields(structure) : []), [structure]);
 
@@ -95,7 +102,9 @@ const TemplateImport: React.FC<Props> = ({ onSessionExpired, onOpenLibrary }) =>
     try {
       // Rien à réécrire si tous les champs repérés sont conservés.
       if (kept.length !== fields.length) await saveTemplateStructure(meta.id, keepFields(structure, kept));
-      setStep("done");
+      const saved = meta.name;
+      restart();
+      onImported(saved);
     } catch (error) {
       handleError(error, "L'enregistrement du modèle a échoué. Réessayez.");
     } finally {
@@ -116,27 +125,30 @@ const TemplateImport: React.FC<Props> = ({ onSessionExpired, onOpenLibrary }) =>
   if (step === "form") {
     return (
       <div className="lj-auth-card">
-        <h3>Importer un modèle</h3>
-        <p className="lj-muted" style={{ margin: "0 0 10px" }}>
-          Le document ouvert devient un modèle réutilisable : l'IA repère les éléments qui changent d'un contrat
-          à l'autre (noms, dates, montants) et en fait des champs à remplir.
-        </p>
-        <label className="lj-label" htmlFor="lj-tpl-name">
-          Nom du modèle
+        <label className="lj-label" htmlFor="lj-tpl-name" style={{ marginTop: 0 }}>
+          Faire un modèle du document ouvert
         </label>
-        <input
-          id="lj-tpl-name"
-          className="lj-input"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Ex : Contrat de prestation — clients PME"
-        />
-        <button type="button" className="lj-btn-brand" disabled={name.trim().length < 3} onClick={() => void start()}>
-          Importer le document ouvert
-        </button>
-        <p className="lj-muted" style={{ margin: "8px 0 0" }}>
-          Votre document n'est pas modifié. 1 import = 1 crédit de votre offre.
-        </p>
+        <div className="lj-tpl-import">
+          <input
+            id="lj-tpl-name"
+            className="lj-input"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && name.trim().length >= 3) void start();
+            }}
+            placeholder="Nom du modèle"
+          />
+          <button
+            type="button"
+            className="lj-btn-brand lj-tpl-use"
+            disabled={name.trim().length < 3}
+            title="Le document n'est pas modifié. 1 import = 1 crédit de votre offre."
+            onClick={() => void start()}
+          >
+            Importer
+          </button>
+        </div>
         <StatusMessage status={status} />
       </div>
     );
@@ -166,57 +178,41 @@ const TemplateImport: React.FC<Props> = ({ onSessionExpired, onOpenLibrary }) =>
   }
 
   /* ---------- Champs repérés ---------- */
-  if (step === "review") {
-    return (
-      <div className="lj-auth-card">
-        <p className="lj-gen-kicker">Modèle importé</p>
-        <h3>{meta?.name}</h3>
-        <p className="lj-muted" style={{ margin: "0 0 8px" }}>
-          {fields.length === 0
-            ? "Aucun champ repéré : le modèle reprend le texte du document tel quel."
-            : `${fields.length} champ${fields.length > 1 ? "s" : ""} repéré${fields.length > 1 ? "s" : ""}. Décochez ceux qui doivent rester du texte fixe.`}
-        </p>
-        {incomplete && (
-          <div className="lj-status warn">
-            Une partie du document n'a pas pu être analysée : certains champs peuvent manquer.
-          </div>
-        )}
-        <div className="lj-tpl-fields">
-          {fields.map((field) => (
-            <label key={field.name} className="lj-tpl-field">
-              <input
-                type="checkbox"
-                checked={kept.indexOf(field.name) !== -1}
-                onChange={() => toggle(field.name)}
-                disabled={saving}
-              />
-              <span>
-                <strong>{field.label}</strong>
-                {field.original && <small>Dans le document : « {field.original} »</small>}
-                {field.occurrences > 1 && <small>{field.occurrences} emplacements</small>}
-              </span>
-            </label>
-          ))}
-        </div>
-        <button type="button" className="lj-btn-brand" disabled={saving} onClick={() => void save()}>
-          {saving ? "Enregistrement…" : "Enregistrer le modèle"}
-        </button>
-        <StatusMessage status={status} />
-      </div>
-    );
-  }
-
-  /* ---------- Terminé ---------- */
   return (
     <div className="lj-auth-card">
-      <h3>Modèle enregistré</h3>
-      <div className="lj-status ok">« {meta?.name} » est dans votre bibliothèque de modèles.</div>
-      <p className="lj-muted" style={{ margin: "8px 0 10px" }}>
-        Vous le retrouvez ici, dans « Mes modèles », et sur app.lumenjuris.com.
+      <p className="lj-gen-kicker">Modèle importé</p>
+      <h3>{meta?.name}</h3>
+      <p className="lj-muted" style={{ margin: "0 0 8px" }}>
+        {fields.length === 0
+          ? "Aucun champ repéré : le modèle reprend le texte du document tel quel."
+          : `${fields.length} champ${fields.length > 1 ? "s" : ""} repéré${fields.length > 1 ? "s" : ""}. Décochez ceux qui doivent rester du texte fixe.`}
       </p>
-      <button type="button" className="lj-btn-brand" onClick={onOpenLibrary}>
-        Voir mes modèles
+      {incomplete && (
+        <div className="lj-status warn">
+          Une partie du document n'a pas pu être analysée : certains champs peuvent manquer.
+        </div>
+      )}
+      <div className="lj-tpl-fields">
+        {fields.map((field) => (
+          <label key={field.name} className="lj-tpl-field">
+            <input
+              type="checkbox"
+              checked={kept.indexOf(field.name) !== -1}
+              onChange={() => toggle(field.name)}
+              disabled={saving}
+            />
+            <span>
+              <strong>{field.label}</strong>
+              {field.original && <small>Dans le document : « {field.original} »</small>}
+              {field.occurrences > 1 && <small>{field.occurrences} emplacements</small>}
+            </span>
+          </label>
+        ))}
+      </div>
+      <button type="button" className="lj-btn-brand" disabled={saving} onClick={() => void save()}>
+        {saving ? "Enregistrement…" : "Enregistrer le modèle"}
       </button>
+      <StatusMessage status={status} />
     </div>
   );
 };
