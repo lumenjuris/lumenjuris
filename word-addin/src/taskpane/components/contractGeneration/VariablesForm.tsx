@@ -5,6 +5,18 @@ interface Props {
   draft: ContractDraft;
   inserting: boolean;
   onInsert: (values: Record<string, string>) => void;
+  /** Petit titre au-dessus du nom du contrat (« Contrat rédigé » par défaut). */
+  kicker?: string;
+  /** Exemple affiché dans un champ vide (ex. la valeur du document d'origine d'un modèle). */
+  hints?: Record<string, string>;
+  /** Valeurs tenues par le parent (préremplissage) ; sinon le formulaire les garde lui-même. */
+  values?: Record<string, string>;
+  onValuesChange?: (values: Record<string, string>) => void;
+  /** Libellés du bouton (par défaut : insertion dans le document). */
+  submitLabel?: string;
+  busyLabel?: string;
+  /** Phrase d'aide sous le titre. */
+  help?: string;
 }
 
 const GROUPES: { key: "obligatoire" | "recommande" | "optionnel"; label: string }[] = [
@@ -18,8 +30,28 @@ const GROUPES: { key: "obligatoire" | "recommande" | "optionnel"; label: string 
  * facultatif ici : un champ laissé vide est inséré « [Libellé] », surligné,
  * pour être complété directement dans Word.
  */
-const VariablesForm: React.FC<Props> = ({ draft, inserting, onInsert }) => {
-  const [values, setValues] = React.useState<Record<string, string>>({});
+const VariablesForm: React.FC<Props> = ({
+  draft,
+  inserting,
+  onInsert,
+  kicker = "Contrat rédigé",
+  hints,
+  values: controlled,
+  onValuesChange,
+  submitLabel = "Insérer dans le document",
+  busyLabel = "Insertion…",
+  help,
+}) => {
+  const [own, setOwn] = React.useState<Record<string, string>>({});
+  const values = controlled ?? own;
+  const setValues = (update: (prev: Record<string, string>) => Record<string, string>) => {
+    const next = update(values);
+    if (onValuesChange) onValuesChange(next);
+    else setOwn(next);
+  };
+  // Deux formulaires peuvent coexister (rédaction gardée en mémoire + modèle
+  // affiché) : chaque champ a un identifiant propre à son formulaire.
+  const formId = React.useId();
   const [showOptional, setShowOptional] = React.useState(false);
 
   const byGroup = (key: string): DraftVariable[] =>
@@ -27,7 +59,7 @@ const VariablesForm: React.FC<Props> = ({ draft, inserting, onInsert }) => {
 
   return (
     <div className="lj-auth-card">
-      <p className="lj-gen-kicker">Contrat rédigé</p>
+      <p className="lj-gen-kicker">{kicker}</p>
       <h3>{draft.title}</h3>
       <p className="lj-muted" style={{ margin: "0 0 6px" }}>
         {draft.sections.length} article{draft.sections.length > 1 ? "s" : ""}
@@ -36,7 +68,7 @@ const VariablesForm: React.FC<Props> = ({ draft, inserting, onInsert }) => {
 
       {draft.variables.length > 0 && (
         <p className="lj-muted" style={{ margin: "0 0 8px" }}>
-          Remplissez ce que vous savez déjà. Les champs vides seront surlignés dans le document.
+          {help}
         </p>
       )}
 
@@ -62,13 +94,14 @@ const VariablesForm: React.FC<Props> = ({ draft, inserting, onInsert }) => {
               ) : (
                 vars.map((v) => (
                   <div key={v.id}>
-                    <label className="lj-label" htmlFor={`lj-var-${v.id}`}>
+                    <label className="lj-label" htmlFor={`lj-var-${formId}-${v.id}`}>
                       {v.label}
                     </label>
                     <input
-                      id={`lj-var-${v.id}`}
+                      id={`lj-var-${formId}-${v.id}`}
                       className="lj-input"
                       value={values[v.id] ?? ""}
+                      placeholder={hints?.[v.id] ? `Ex : ${hints[v.id]}` : undefined}
                       onChange={(e) => setValues((prev) => ({ ...prev, [v.id]: e.target.value }))}
                       disabled={inserting}
                     />
@@ -80,7 +113,7 @@ const VariablesForm: React.FC<Props> = ({ draft, inserting, onInsert }) => {
         })}
 
         <button className="lj-btn-brand" type="submit" disabled={inserting}>
-          {inserting ? "Insertion…" : "Insérer dans le document"}
+          {inserting ? busyLabel : submitLabel}
         </button>
       </form>
     </div>

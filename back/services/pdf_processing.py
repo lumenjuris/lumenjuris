@@ -6,6 +6,7 @@ import html as html_module
 import logging
 import os
 import re
+import threading
 import time
 import json
 import traceback
@@ -759,7 +760,38 @@ def _build_search_terms(clause_text: str, category: Optional[str] = None) -> Lis
     return out
 
 
+# Jetons d'accès PISTE gardés en mémoire. Chaque recherche de jurisprudence en
+# redemandait jusqu'à six (un par recherche, un par décision lue), soit autant
+# d'allers-retours avant la moindre réponse, alors qu'un jeton vaut une heure.
+# On le garde dix minutes : très en deçà de sa validité, donc jamais périmé.
+_DUREE_JETON_PISTE_S = 600
+_JETONS_PISTE: Dict[str, Any] = {}
+_VERROUS_JETONS_PISTE = {"judilibre": threading.Lock(), "legifrance": threading.Lock()}
+
+
+def _jeton_piste_en_memoire(nom: str, demander: Any) -> Optional[str]:
+    """Jeton encore valable en mémoire, sinon `demander()` — une seule demande à la fois par service."""
+    with _VERROUS_JETONS_PISTE[nom]:
+        garde = _JETONS_PISTE.get(nom)
+        if garde and garde[1] > time.monotonic():
+            return garde[0]
+        jeton = demander()
+        if jeton:
+            _JETONS_PISTE[nom] = (jeton, time.monotonic() + _DUREE_JETON_PISTE_S)
+        return jeton
+
+
 def _get_judilibre_token() -> Optional[str]:
+    """Token PISTE pour Judilibre (gardé dix minutes en mémoire)."""
+    return _jeton_piste_en_memoire("judilibre", _demander_jeton_judilibre)
+
+
+def _get_legifrance_token() -> Optional[str]:
+    """Token PISTE pour Légifrance (gardé dix minutes en mémoire)."""
+    return _jeton_piste_en_memoire("legifrance", _demander_jeton_legifrance)
+
+
+def _demander_jeton_judilibre() -> Optional[str]:
     """Récupère un token via PISTE pour Judilibre si identifiants fournis."""
     if not (JUDI_CLIENT_ID and JUDI_CLIENT_SECRET):
         return None
@@ -805,7 +837,7 @@ def _get_judilibre_token() -> Optional[str]:
         logger.warning(f"Judilibre token error: {e}")
     return None
 
-def _get_legifrance_token() -> Optional[str]:
+def _demander_jeton_legifrance() -> Optional[str]:
     """Récupère un token via PISTE pour Légifrance si identifiants fournis."""
     if not (LEGI_CLIENT_ID and LEGI_CLIENT_SECRET):
         return None
@@ -1018,28 +1050,64 @@ def _legifrance_search(query: str, limit: int = 3) -> List[Dict[str, Any]]:
         logger.warning(f"Legifrance search error: {e}")
     return []
 
+# API Judilibre (Cour de cassation) : recherche et décision se lisent en GET sur
+# cette base. L'ancienne adresse (/dila/judilibre/v1/search, en POST) répond 404 :
+# la recherche tombait alors toujours sur le repli Légifrance, sans juridiction,
+# sans date ni résumé.
+_JUDILIBRE_BASE = 'https://api.piste.gouv.fr/cassation/judilibre/v1.0'
+
+
+def _judilibre_base_url() -> str:
+    """Base de l'API Judilibre (surchargée par JUDILIBRE_SEARCH_ENDPOINT, sinon JUDI_ENDPOINT)."""
+    override = os.environ.get('JUDILIBRE_SEARCH_ENDPOINT') or JUDI_ENDPOINT
+    if override:
+        base = override.rstrip('/')
+        return base[:-len('/search')] if base.endswith('/search') else base
+    return _JUDILIBRE_BASE
+
+
+def _judilibre_zone_text(text: str, zone: Any) -> str:
+    """Texte d'une zone de décision : Judilibre la décrit par des positions {start, end} dans `text`."""
+    parts: List[str] = []
+    for fragment in zone if isinstance(zone, list) else []:
+        if isinstance(fragment, str):
+            parts.append(fragment)
+        elif isinstance(fragment, dict):
+            try:
+                parts.append(text[int(fragment.get('start', 0)):int(fragment.get('end', 0))])
+            except (TypeError, ValueError):
+                continue
+    return ' '.join(part.strip() for part in parts if part and part.strip())
+
+
 def _judilibre_get_decision_text(decision_id: str, token: str) -> Dict[str, str]:
-    """Récupère le texte complet d'une décision Judilibre par son identifiant JURITEXT."""
+    """Récupère le texte d'une décision Judilibre (zones utiles + solution) par son identifiant."""
     try:
-        base = JUDI_ENDPOINT or 'https://api.piste.gouv.fr/dila/judilibre/v1/search'
-        decision_url = base.replace('/search', '/decision')
         headers = {'Authorization': f'Bearer {token}', 'Accept': 'application/json'}
-        r = requests.get(decision_url, params={'id': decision_id}, headers=headers, timeout=8, proxies=_PROXIES)
+        r = requests.get(
+            f"{_judilibre_base_url()}/decision",
+            params={'id': decision_id, 'resolve_references': 'true'},
+            headers=headers, timeout=8, proxies=_PROXIES,
+        )
         if not r.ok:
             return {}
         data = r.json() or {}
-        zones = data.get('zones', {}) or {}
-        result = {}
-        for zone_key in ('expose_moyens', 'motivation', 'dispositif'):
-            val = zones.get(zone_key, [])
-            if isinstance(val, list):
-                text = ' '.join(v for v in val if isinstance(v, str))
-            elif isinstance(val, str):
-                text = val
-            else:
-                text = ''
-            if text:
-                result[zone_key] = text[:1200]
+        text = data.get('text') or ''
+        zones = data.get('zones') or {}
+        result: Dict[str, str] = {}
+        zone_sources = {
+            'expose_moyens': ('moyens', 'expose', 'expose_moyens'),
+            'motivation': ('motivations', 'motivation'),
+            'dispositif': ('dispositif',),
+        }
+        for key, sources in zone_sources.items():
+            zone_text = ' '.join(filter(None, (_judilibre_zone_text(text, zones.get(src)) for src in sources)))
+            if zone_text:
+                result[key] = zone_text[:1200]
+        # Décision ancienne, sans zones repérées : la fin du texte porte les
+        # motifs et le dispositif, c'est elle qui sert au résumé.
+        if not result and text.strip():
+            result['motivation'] = text.strip()[-2400:]
         sol = data.get('solution', '') or data.get('solution_alt', '')
         if sol:
             result['solution'] = sol
@@ -1047,6 +1115,34 @@ def _judilibre_get_decision_text(decision_id: str, token: str) -> Dict[str, str]
     except Exception as e:
         logger.warning(f"[Judilibre GET decision] Erreur pour {decision_id}: {e}")
         return {}
+
+
+_MOIS_FR = ('janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet',
+            'août', 'septembre', 'octobre', 'novembre', 'décembre')
+
+
+def _date_fr(date_iso: str) -> str:
+    """« 2013-06-18 » → « 18 juin 2013 » (chaîne inchangée si le format est inattendu)."""
+    m = re.match(r'^(\d{4})-(\d{2})-(\d{2})', date_iso or '')
+    if not m or not 1 <= int(m.group(2)) <= 12:
+        return date_iso or ''
+    jour = int(m.group(3))
+    return f"{'1er' if jour == 1 else jour} {_MOIS_FR[int(m.group(2)) - 1]} {m.group(1)}"
+
+
+def _judilibre_title(res: Dict[str, Any]) -> str:
+    """Titre lisible : la recherche Judilibre ne renvoie pas de champ `title`."""
+    title = (res.get('title') or '').strip()
+    if title:
+        return title
+    parts = [str(res.get('jurisdiction') or 'Cour de cassation')]
+    if res.get('chamber'):
+        parts.append(str(res['chamber']))
+    if res.get('decision_date'):
+        parts.append(_date_fr(str(res['decision_date'])))
+    if res.get('number'):
+        parts.append(f"n° {res['number']}")
+    return ', '.join(parts)
 
 
 def _judilibre_search(query: str, limit: int = 3, fetch_text: bool = True) -> List[Dict[str, Any]]:
@@ -1060,66 +1156,51 @@ def _judilibre_search(query: str, limit: int = 3, fetch_text: bool = True) -> Li
     if not token:
         logger.info("🚫 [Judilibre Search] Pas de token, recherche annulée.")
         return []
-    
+
     try:
         _require_requests()
-        # L'endpoint peut être surchargé via .env
-        url = JUDI_ENDPOINT or 'https://api.piste.gouv.fr/dila/judilibre/v1/search'
-        headers = {
-            'Authorization': f'Bearer {token}',
-            'Accept': 'application/json',
-            'Content-Type': 'application/json'
-        }
-        
-        # Corps de la requête simple pour Judilibre
-        body = {
-            "query": query,
-            "page_size": limit,
-            "page": 1,
-            "operator": "AND"
+        headers = {'Authorization': f'Bearer {token}', 'Accept': 'application/json'}
+        # Opérateur « or » : les requêtes viennent des mots-clés d'une clause, et
+        # exiger tous les mots ne renvoie presque jamais rien. Judilibre classe
+        # par pertinence : les décisions qui réunissent le plus de mots sont en tête.
+        params = {
+            'query': query,
+            'operator': 'or',
+            'page_size': max(1, min(limit, 50)),
+            'page': 0,
+            'resolve_references': 'true',
         }
 
-        logger.info(f"📦 [Judilibre Search] Envoi de la requête avec le corps: {json.dumps(body)}")
-        r = requests.post(url, headers=headers, data=json.dumps(body), timeout=8, proxies=_PROXIES)
-        
+        logger.info(f"📦 [Judilibre Search] Recherche : {json.dumps(params, ensure_ascii=True)}")
+        r = requests.get(f"{_judilibre_base_url()}/search", params=params, headers=headers, timeout=8, proxies=_PROXIES)
+
         if not r.ok:
             logger.warning(f"❌ [Judilibre Search] Échec: {r.status_code} {str(r.text)[:200]}")
             return []
-        
-        logger.info(f"✅ [Judilibre Search] Succès: {r.status_code}")
+
         data = r.json() or {}
         results = data.get('results', [])
-        
+
         out: List[Dict[str, Any]] = []
         for res in results:
             if not isinstance(res, dict):
                 continue
-            
-            # Mapping des champs Judilibre vers notre format standard
-            title = res.get('title', '')
-            court = res.get('jurisdiction', '')
-            date_str = res.get('decision_date', '')
-            year = datetime.now().year
+
+            decision_id = res.get('id', '')
+            date_str = res.get('decision_date', '') or ''
+            year: Optional[int] = None
             try:
                 if isinstance(date_str, str) and '-' in date_str:
                     year = int(date_str.split('-')[0])
             except Exception:
                 pass
-            
-            # Judilibre fournit souvent un lien direct
+
             url_decision = res.get('url', '')
-            if not url_decision and res.get('id'):
-                url_decision = f"https://www.legifrance.gouv.fr/juri/id/{res.get('id')}"
+            if not url_decision and decision_id:
+                url_decision = f"https://www.courdecassation.fr/decision/{decision_id}"
 
             if not url_decision or not _is_authorized_domain(url_decision):
                 continue
-
-            # Fetch du texte complet via l'endpoint /decision (différable)
-            decision_id = res.get('id', '')
-            if not decision_id:
-                import re as _re
-                m = _re.search(r'JURITEXT\w+', url_decision, _re.IGNORECASE)
-                decision_id = m.group(0).upper() if m else ''
 
             decision_text = (
                 _judilibre_get_decision_text(decision_id, token)
@@ -1127,14 +1208,15 @@ def _judilibre_search(query: str, limit: int = 3, fetch_text: bool = True) -> Li
                 else {}
             )
 
+            court = ' — '.join(str(v) for v in (res.get('jurisdiction'), res.get('chamber')) if v)
             out.append({
                 'id': decision_id,
-                'title': title,
+                'title': _judilibre_title(res),
                 'court': court,
                 'year': year,
                 'url': url_decision,
-                'summary': res.get('summary', ''),
-                'date': date_str,
+                'summary': res.get('summary', '') or '',
+                'date': _date_fr(date_str),
                 'relevanceScore': res.get('score', 0.8),
                 'solution': decision_text.get('solution', res.get('solution', '') or res.get('solution_alt', '')),
                 'zones': {k: decision_text[k] for k in ('expose_moyens', 'motivation', 'dispositif') if k in decision_text},

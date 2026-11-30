@@ -38,8 +38,25 @@ const LLM_MODELS = [
 ];
 
 export class Llm {
+  /**
+   * Initialisation en cours ou terminée des tarifs. Les tarifs ne changent
+   * qu'avec le code : on les écrit une fois par démarrage du serveur. Ils
+   * étaient réécrits (4 écritures, une douzaine de requêtes SQL) avant chaque
+   * comptage de jetons, donc après chaque réponse de l'IA, et avant chaque
+   * simple lecture de la consommation.
+   */
+  private static tarifsPrets: Promise<{ success: false; message: string } | undefined> | null = null;
+
   //Initialisation des models IA LLM de l'application pour monitoring
   async setLlm() {
+    if (!Llm.tarifsPrets) Llm.tarifsPrets = this.ecrireTarifs();
+    const resultat = await Llm.tarifsPrets;
+    // Échec (base indisponible au démarrage…) : on réessaiera au prochain appel.
+    if (resultat?.success === false) Llm.tarifsPrets = null;
+    return resultat;
+  }
+
+  private async ecrireTarifs(): Promise<{ success: false; message: string } | undefined> {
     try {
       for (const model of LLM_MODELS) {
         await prisma.llm.upsert({
@@ -63,6 +80,7 @@ export class Llm {
           "Une erreur est survenue lors de l'initialisation du dictionnaire de modèles LLM dans la base de données.",
       };
     }
+    return undefined;
   }
 
   /**

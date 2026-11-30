@@ -36,16 +36,26 @@ const LoginScreen: React.FC<Props> = ({ notice, onSignedIn }) => {
   const [password, setPassword] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
   const [status, setStatus] = React.useState<Status | null>(notice ?? null);
+  // Connexion Google / Microsoft en cours dans la fenêtre de dialogue.
+  const [waitingProvider, setWaitingProvider] = React.useState(false);
+  const cancelProvider = React.useRef<(() => void) | null>(null);
 
   const handleProvider = async (provider: "google" | "microsoft") => {
     setSubmitting(true);
+    setWaitingProvider(true);
     setStatus(null);
     try {
-      await loginWithProvider(provider);
+      await loginWithProvider(provider, (cancel) => {
+        cancelProvider.current = cancel;
+      });
       onSignedIn();
     } catch (error) {
-      setStatus({ kind: "err", text: error instanceof Error ? error.message : String(error) });
+      const message = error instanceof Error ? error.message : String(error);
+      // Une annulation est un choix de l'utilisateur, pas une erreur.
+      setStatus({ kind: message === "Connexion annulée." ? "warn" : "err", text: message });
     } finally {
+      cancelProvider.current = null;
+      setWaitingProvider(false);
       setSubmitting(false);
     }
   };
@@ -105,6 +115,17 @@ const LoginScreen: React.FC<Props> = ({ notice, onSignedIn }) => {
             Continuer avec Microsoft
           </button>
         </div>
+
+        {/* Tant que la fenêtre de connexion est ouverte, tout le reste est
+            grisé : on dit pourquoi, et on laisse une sortie. */}
+        {waitingProvider && (
+          <p className="lj-muted" style={{ margin: "10px 0 0", textAlign: "center" }} role="status">
+            Terminez la connexion dans la fenêtre qui vient de s'ouvrir.{" "}
+            <button type="button" className="lj-logout" onClick={() => cancelProvider.current?.()}>
+              Annuler
+            </button>
+          </p>
+        )}
 
         <div className="lj-divider">ou</div>
 

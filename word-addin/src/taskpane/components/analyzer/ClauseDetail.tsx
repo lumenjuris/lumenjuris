@@ -1,8 +1,9 @@
 import * as React from "react";
-import { ClauseAI, ClauseRisk, JurisprudenceCase, Recommendation } from "../../core/types";
+import { AnalysisContext, ClauseAI, ClauseRisk, JurisprudenceCase, Recommendation } from "../../core/types";
 import { fetchClauseDetail, fetchJurisprudence, fetchRecommendations, askQuestion } from "../../core/lumenService";
 import RichText from "../common/RichText";
 import { applyRecommendationTracked } from "../../core/wordDocument";
+import { cached, ClauseCacheEntry } from "../../core/clauseCache";
 import StatusMessage, { Status, TRACKED_OK, TRACKED_UNSUPPORTED } from "../common/StatusMessage";
 
 type Tab = "overview" | "cases" | "question";
@@ -11,6 +12,10 @@ interface Props {
   clause: ClauseRisk;
   onClose: () => void;
   onApplied?: (clauseId: string) => void;
+  /** Contexte de l'analyse (type de contrat, rôle…) : des recommandations adaptées à la situation. */
+  context?: AnalysisContext;
+  /** Réponses déjà obtenues pour cette clause pendant l'analyse en cours. */
+  cache?: ClauseCacheEntry;
 }
 
 const riskBadge = (score: number): { label: string; css: string } =>
@@ -26,7 +31,10 @@ const riskBadge = (score: number): { label: string; css: string } =>
  * Question), adaptée au volet Word : les recommandations s'appliquent
  * directement dans le document, en suivi des modifications.
  */
-const ClauseDetail: React.FC<Props> = ({ clause, onClose, onApplied }) => {
+const ClauseDetail: React.FC<Props> = ({ clause, onClose, onApplied, context, cache }) => {
+  // Sans mémoire fournie : une entrée propre à cette fiche (aucune réutilisation).
+  const localEntry = React.useRef<ClauseCacheEntry>({});
+  const entry = cache ?? localEntry.current;
   const [tab, setTab] = React.useState<Tab>("overview");
   const [ai, setAi] = React.useState<ClauseAI | null>(null);
   const [recommendations, setRecommendations] = React.useState<Recommendation[] | null>(null);
@@ -49,31 +57,46 @@ const ClauseDetail: React.FC<Props> = ({ clause, onClose, onApplied }) => {
     setAnswer(null);
     setStatus(null);
 
-    fetchClauseDetail(clause)
+    // Réponses déjà obtenues pour cette clause : reprises telles quelles (voir clauseCache).
+    cached(entry, "detail", () => fetchClauseDetail(clause), (detail) => Array.isArray(detail?.issues))
       .then((detail) => !cancelled && setAi(detail))
       .catch((e) => !cancelled && setAi({ ...emptyAI, error: `Détail IA indisponible : ${String(e)}` }));
 
-    fetchRecommendations(clause)
+    cached(entry, "recommendations", () => fetchRecommendations(clause, context), (recos) => recos.length > 0)
       .then((recos) => !cancelled && setRecommendations(recos))
       .catch(() => !cancelled && setRecommendations([]));
-
-    // Jurisprudence préchargée dès l'ouverture de la fiche (la recherche
-    // hybride Judilibre est longue : autant qu'elle tourne pendant que le
-    // juriste lit l'aperçu — l'onglet ⚖️ est souvent prêt au moment du clic).
-    setCasesError(null);
-    fetchJurisprudence(clause)
-      .then((items) => !cancelled && setCases(items))
-      .catch((e) => {
-        if (!cancelled) {
-          setCases([]);
-          setCasesError(e instanceof Error ? e.message : String(e));
-        }
-      });
 
     return () => {
       cancelled = true;
     };
   }, [clause.id]);
+
+  // Jurisprudence préchargée dès l'ouverture de la fiche (la recherche
+  // hybride Judilibre est longue : autant qu'elle tourne pendant que le
+  // juriste lit l'aperçu — l'onglet ⚖️ est souvent prêt au moment du clic).
+  // Chaque recherche a son numéro : la réponse d'une recherche remplacée
+  // (autre clause, « Réessayer ») est ignorée.
+  const casesRun = React.useRef(0);
+  // `force` : ignore la réponse en mémoire (boutons « Réessayer »).
+  const loadCases = React.useCallback((force = false) => {
+    const run = ++casesRun.current;
+    setCases(null);
+    setCasesError(null);
+    cached(entry, "cases", () => fetchJurisprudence(clause), (items) => items.length > 0, force)
+      .then((items) => run === casesRun.current && setCases(items))
+      .catch((e) => {
+        if (run !== casesRun.current) return;
+        setCases([]);
+        setCasesError(e instanceof Error ? e.message : String(e));
+      });
+  }, [clause.id]);
+
+  React.useEffect(() => {
+    loadCases();
+    return () => {
+      casesRun.current += 1;
+    };
+  }, [loadCases]);
 
   const handleApply = async (clauseText: string) => {
     setBusy(true);
@@ -214,42 +237,57 @@ const ClauseDetail: React.FC<Props> = ({ clause, onClose, onApplied }) => {
         <div className="lj-card">
           <div className="lj-section-title">⚖️ Jurisprudence</div>
           {!cases ? (
-            <p className="lj-muted">Recherche Judilibre en cours…</p>
+            <p className="lj-muted">Recherche des décisions de justice en cours…</p>
           ) : casesError ? (
-            <div className="lj-status err">Recherche de jurisprudence échouée : {casesError}</div>
+            <>
+              <div className="lj-status err">La recherche de jurisprudence n'a pas abouti. {casesError}</div>
+              <button className="lj-btn secondary small" style={{ marginTop: 8 }} onClick={() => loadCases(true)}>
+                Réessayer
+              </button>
+            </>
           ) : cases.length === 0 ? (
-            <p className="lj-muted">Aucune décision trouvée pour cette clause.</p>
+            <>
+              <p className="lj-muted">Aucune décision trouvée pour cette clause.</p>
+              <button className="lj-btn secondary small" onClick={() => loadCases(true)}>
+                Relancer la recherche
+              </button>
+            </>
           ) : (
-            <ul className="lj-list">
-              {cases.map((c, i) => (
-                <li key={c.id || i} style={{ marginBottom: 10 }}>
-                  <strong>{c.title || c.citation || c.court}</strong>
-                  {c.court && (
-                    <span className="lj-muted">
-                      {" "}
-                      — {c.court}
-                      {c.date ? `, ${c.date}` : c.year ? `, ${c.year}` : ""}
-                    </span>
-                  )}
-                  {c.summary && <div>{c.summary}</div>}
-                  {c.litige && (
-                    <div className="lj-muted">
-                      <strong>Litige :</strong> {c.litige}
+            <>
+              <p className="lj-muted" style={{ margin: "2px 0 0" }}>
+                {cases.length} décision{cases.length > 1 ? "s" : ""} en lien avec cette clause.
+              </p>
+              {cases.map((c, i) => {
+                const when = c.date || (c.year ? String(c.year) : "");
+                return (
+                  <div key={c.id || i} className="lj-case">
+                    <div className="lj-case-title">{c.title || c.citation || c.court || "Décision"}</div>
+                    <div className="lj-case-meta">
+                      {c.solution && <span className="lj-case-solution">{c.solution}</span>}
+                      {/* Juridiction et date seulement si le titre ne les donne pas déjà. */}
+                      {c.court && c.title.indexOf(c.court.split(" — ")[0]) === -1 && <span>{c.court}</span>}
+                      {when && c.title.indexOf(when) === -1 && <span>{when}</span>}
                     </div>
-                  )}
-                  {c.resultat && (
-                    <div className="lj-muted">
-                      <strong>Résultat :</strong> {c.resultat}
-                    </div>
-                  )}
-                  {c.url && (
-                    <a href={c.url} target="_blank" rel="noreferrer">
-                      Consulter la décision
-                    </a>
-                  )}
-                </li>
-              ))}
-            </ul>
+                    {c.litige && (
+                      <p>
+                        <strong>Litige :</strong> {c.litige}
+                      </p>
+                    )}
+                    {c.resultat && (
+                      <p>
+                        <strong>Résultat :</strong> {c.resultat}
+                      </p>
+                    )}
+                    {c.summary && !c.litige && !c.resultat && <p>{c.summary}</p>}
+                    {c.url && (
+                      <a href={c.url} target="_blank" rel="noreferrer">
+                        Consulter la décision ›
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+            </>
           )}
         </div>
       )}

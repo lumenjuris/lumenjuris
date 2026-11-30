@@ -19,6 +19,7 @@
     "test:contract": "tsx tests/contract.integration.ts",
     "test:playbook": "tsx tests/playbook.integration.ts",
     "test:encryption": "tsx tests/encryption.integration.ts",
+    "test:addin": "tsx tests/addinAuth.unit.ts",
     "test:negotiation": "tsx tests/negotiation.stateMachine.test.ts && tsx tests/negotiation.integration.ts"
   },
   "devDependencies": {

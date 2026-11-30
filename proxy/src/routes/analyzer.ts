@@ -144,12 +144,19 @@ analyzerRouter.post("/analyze-contract", auth, async (req, res) => {
     }
 
     try {
-        const clauses = await analyzeContractWithAI(
-            content,
-            context,
-            userId,
-        );
-        const contractStructure = await detectContractWithAI(content);
+        // Une seule analyse pour le site et le complément Word. Un mode
+        // « rapide » par passes parallèles a été essayé pour le complément :
+        // il ne gagnait du temps qu'en demandant à l'IA des justifications
+        // raccourcies (19 s au lieu de 50 sur 24 000 caractères). Avec les
+        // consignes complètes, les passes ne gagnent presque rien (40 à 47 s)
+        // et relèvent deux fois plus de clauses. Il a été retiré.
+        //
+        // Les deux appels IA ne dépendent pas l'un de l'autre : lancés ensemble,
+        // l'attente est celle du plus long au lieu de leur somme.
+        const [clauses, contractStructure] = await Promise.all([
+            analyzeContractWithAI(content, context, userId),
+            detectContractWithAI(content),
+        ]);
 
         // Décrément après succès uniquement.
         if (userId) await consumeQuota("analyzer", userId, 1);

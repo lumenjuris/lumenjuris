@@ -4,7 +4,9 @@ import { JurisprudenceCase } from "../../../types";
 import { getAutomaticDecisions } from "../../../utils/getAutomaticDecisions";
 import { getKeywordSearchLinks } from "../../../utils/getKeywordSearchLinks";
 import { perfMark, perfMeasure } from "./EnhancedClauseDetail";
+import { jurisprudenceCacheTime } from "./enhancedClauseCaches";
 
+const CASES_CACHE_TTL = 10 * 60 * 1000;
 
 
 /**
@@ -24,9 +26,10 @@ export const useRun = (
 
 ) => {
 
-    const CASES_CACHE_TTL = 10 * 60 * 1000
-    const jurisprudenceCacheTime: Record<string, number> = {}
-
+    // L'heure de mise en mémoire vit hors du composant (enhancedClauseCaches) :
+    // déclarée ici, elle était recréée vide à chaque affichage, la mémoire
+    // n'était donc jamais relue et rouvrir une clause relançait la recherche
+    // de jurisprudence (une dizaine de secondes) à chaque fois.
     useEffect(() => {
         const run = async () => {
             if (!clause) return;
@@ -42,8 +45,12 @@ export const useRun = (
             setKeywordSearches(getKeywordSearchLinks(clause));
             try {
                 const dec = await getAutomaticDecisions(clause);
-                jurisprudenceCache[key] = dec;
-                jurisprudenceCacheTime[key] = Date.now();
+                // Une recherche vide (ou en échec : elle renvoie aussi []) n'est
+                // pas gardée, pour être retentée à la prochaine ouverture.
+                if (dec.length > 0) {
+                    jurisprudenceCache[key] = dec;
+                    jurisprudenceCacheTime[key] = Date.now();
+                }
                 setAutomaticDecisions(dec);
             } catch { setAutomaticDecisions([]); }
             setIsLoadingDecisions(false);

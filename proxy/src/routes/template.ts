@@ -3,7 +3,7 @@ import { proxyAuthMiddleware as auth } from "../middleware/authMiddleware.js";
 import { BACKEND_URL, BACKNODE_URL, pythonHeaders } from "../config.js";
 import { relayToNode } from "../relay.js";
 import { logOpenAiTokens, trackFeature, withTracking } from "../tracking.js";
-import { callGpt5, type Gpt5Response } from "../utils/openaiResponses.js";
+import { callGpt5, streamGpt5, type Gpt5Response } from "../utils/openaiResponses.js";
 import { hasQuota, consumeQuota } from "../quota.js";
 import {
   buildQuestionsPrompt,
@@ -55,6 +55,7 @@ templateRouter.post("/:externalId/generate", auth, handleTemplateGenerate);
 // ici (services/generateur/scratchPrompts.ts) : le front n'envoie que des données.
 templateRouter.post("/generate-questions", auth, handleGenerateQuestions);
 templateRouter.post("/generate-draft", auth, handleGenerateDraft);
+templateRouter.post("/generate-draft-stream", auth, handleGenerateDraftStream);
 
 
 // Création directe d'un modèle (structure déjà prête, sans structuration IA) —
@@ -1109,16 +1110,31 @@ async function handleGenerateQuestions(req: Request, res: Response): Promise<voi
     const searchStatus = await fetch(`${nodeUrl}/generate-question/status/is-ready?contractType=${encodeURIComponent(title)}`, 
       fetchOption("GET")
     )
-    const isReady = await searchStatus.json()
+    const isReady = await (async () => {
+      // Cette mémoire est un raccourci, pas une condition : si le moteur ne la
+      // connaît pas (version plus ancienne) ou répond de travers, on demande
+      // simplement les questions à l'IA, comme avant.
+      try {
+        return searchStatus.ok ? await searchStatus.json() : null
+      } catch {
+        return null
+      }
+    })()
+    try {
 
-    //Si elles sont disponible return direct
-    if (isReady.isReady) {
-      const r = await fetch(`${nodeUrl}/generate-question/question?contractType=${encodeURIComponent(title)}`, fetchOption("GET"))
-      const data = await r.json()
-      // Même format que la réponse IA : `content` est une chaîne JSON
-      return res.status(200).json({
-        content: JSON.stringify(data.data ?? [])
-      })
+      //Si elles sont disponible return direct
+      if (isReady?.isReady) {
+        const r = await fetch(`${nodeUrl}/generate-question/question?contractType=${encodeURIComponent(title)}`, fetchOption("GET"))
+        const data = r.ok ? await r.json() : null
+        if (Array.isArray(data?.data) && data.data.length > 0) {
+          // Même format que la réponse IA : `content` est une chaîne JSON
+          return res.status(200).json({
+            content: JSON.stringify(data.data)
+          })
+        }
+      }
+    } catch (err) {
+      console.warn("[template/generate-questions] mémoire des questions indisponible :", (err as Error)?.message)
     }
 
     //Si elles ne sont pas disponible handdle ia
@@ -1175,7 +1191,12 @@ async function handleGenerateQuestions(req: Request, res: Response): Promise<voi
  *  - "questions" : depuis les réponses au questionnaire (`answers`) ;
  *  - "brief"     : depuis un besoin exprimé librement (`brief`, `attachments`).
  */
-async function handleGenerateDraft(req: Request, res: Response): Promise<void> {
+/**
+ * Contrôles communs aux deux routes de rédaction (en un bloc ou au fil de
+ * l'eau) : champs, quota, consignes. Répond lui-même en cas de refus et
+ * renvoie alors null.
+ */
+async function preparerRedaction(req: Request, res: Response): Promise<{ prompt: string; userId?: number } | null> {
   const { mode, title, brief, includeRgpd } = req.body as {
     mode?: string;
     title?: string;
@@ -1184,11 +1205,11 @@ async function handleGenerateDraft(req: Request, res: Response): Promise<void> {
   };
   if (!title || typeof title !== "string" || !title.trim()) {
     res.status(400).json({ success: false, message: "Le champ 'title' est requis." });
-    return;
+    return null;
   }
   if (mode !== "questions" && mode !== "brief") {
     res.status(400).json({ success: false, message: "Le champ 'mode' doit valoir 'questions' ou 'brief'." });
-    return;
+    return null;
   }
 
   // Quota : on vérifie AVANT de lancer l'IA.
@@ -1199,7 +1220,7 @@ async function handleGenerateDraft(req: Request, res: Response): Promise<void> {
       code: "QUOTA_EXCEEDED",
       message: "Quota de contrats générés épuisé. Passez à un plan supérieur pour continuer.",
     });
-    return;
+    return null;
   }
 
   const parties = readParties(req.body?.parties);
@@ -1214,12 +1235,22 @@ async function handleGenerateDraft(req: Request, res: Response): Promise<void> {
         parties,
         withRgpd,
       );
+  return { prompt, userId };
+}
+
+/** Réglages du modèle pour la rédaction : les mêmes, que la réponse arrive en un bloc ou au fil de l'eau. */
+const MODELE_REDACTION = { model: "gpt-5.2", reasoning: "medium", verbosity: "medium" } as const;
+
+async function handleGenerateDraft(req: Request, res: Response): Promise<void> {
+  const redaction = await preparerRedaction(req, res);
+  if (!redaction) return;
+  const { prompt, userId } = redaction;
 
   try {
     // Profondeur "medium" et non "high" : la rédaction depuis une consigne libre
     // attendait nettement plus longtemps que le parcours par questions, pour un
     // résultat comparable. À réévaluer si la qualité des contrats produits baisse.
-    const data = await callGpt5({ prompt, model: "gpt-5.2", reasoning: "medium", verbosity: "medium" });
+    const data = await callGpt5({ prompt, ...MODELE_REDACTION });
     await withTracking("generate_contract_scratch", logOpenAiTokens)(data, userId);
 
     // Décrément après succès uniquement.
@@ -1229,6 +1260,54 @@ async function handleGenerateDraft(req: Request, res: Response): Promise<void> {
   } catch (e) {
     console.error("[template/generate-draft]", (e as Error)?.message);
     res.status(502).json({ success: false, message: "Service IA momentanément indisponible" });
+  }
+}
+
+/** Marque de fin d'un flux interrompu : le client sait que la rédaction est incomplète. */
+const MARQUE_ERREUR_FLUX = "\n[[LUMEN_REDACTION_INTERROMPUE]]";
+
+/**
+ * Même rédaction que /generate-draft (mêmes consignes, même modèle, mêmes
+ * réglages), mais le texte est envoyé au client au fur et à mesure que l'IA
+ * l'écrit : le début du contrat s'affiche après la réflexion du modèle, au
+ * lieu d'attendre le dernier article (une à deux minutes).
+ * Réponse : le JSON du contrat, en texte brut, par morceaux.
+ */
+async function handleGenerateDraftStream(req: Request, res: Response): Promise<void> {
+  const redaction = await preparerRedaction(req, res);
+  if (!redaction) return;
+  const { prompt, userId } = redaction;
+
+  let started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
+    res.status(200);
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("X-Accel-Buffering", "no"); // pas de mise en tampon par un serveur intermédiaire
+    res.flushHeaders();
+  };
+
+  try {
+    const data = await streamGpt5({ prompt, ...MODELE_REDACTION }, (text) => {
+      start();
+      res.write(text);
+    });
+    start();
+    res.end();
+
+    // Comptabilité après l'envoi : elle ne retarde pas la fin de la réponse.
+    void withTracking("generate_contract_scratch", logOpenAiTokens)(data, userId);
+    if (userId) void consumeQuota("generatorFromScratch", userId, 1);
+  } catch (e) {
+    console.error("[template/generate-draft-stream]", (e as Error)?.message);
+    if (!started) {
+      res.status(502).json({ success: false, message: "Service IA momentanément indisponible" });
+    } else {
+      // Rédaction interrompue en route : pas de crédit décompté, et le client est prévenu.
+      res.end(MARQUE_ERREUR_FLUX);
+    }
   }
 }
 

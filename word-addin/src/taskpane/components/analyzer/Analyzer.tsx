@@ -7,19 +7,25 @@ import StatusMessage, { Status } from "../common/StatusMessage";
 import { AnalysisContext, ClauseRisk } from "../../core/types";
 import { analyzeContract, AuthError } from "../../core/lumenService";
 import { clearHighlights, getDocumentText, highlightClauses, selectClause } from "../../core/wordDocument";
+import { ClauseCache, entryFor } from "../../core/clauseCache";
 
 type Screen = "form" | "results";
 
 interface Props {
   /** Session expirée pendant une analyse : App renvoie vers la connexion. */
   onSessionExpired: (notice: Status) => void;
+  /**
+   * Faux quand l'outil est gardé en mémoire mais masqué (l'utilisateur est sur
+   * l'accueil ou dans un autre outil). Absent = toujours affiché.
+   */
+  active?: boolean;
 }
 
 /**
  * Analyse des risques : formulaire de contexte → liste des clauses → fiche détail.
  * Tout l'état de l'analyse vit ici, App ne gère que la connexion et le menu.
  */
-const Analyzer: React.FC<Props> = ({ onSessionExpired }) => {
+const Analyzer: React.FC<Props> = ({ onSessionExpired, active = true }) => {
   const [screen, setScreen] = React.useState<Screen>("form");
   const [documentText, setDocumentText] = React.useState("");
   const [analyzing, setAnalyzing] = React.useState(false);
@@ -29,15 +35,25 @@ const Analyzer: React.FC<Props> = ({ onSessionExpired }) => {
   const [missingIds, setMissingIds] = React.useState<string[]>([]);
   const [appliedIds, setAppliedIds] = React.useState<string[]>([]);
   const [selected, setSelected] = React.useState<ClauseRisk | null>(null);
+  const [analysisContext, setAnalysisContext] = React.useState<AnalysisContext | undefined>(undefined);
+  // Texte du document tel qu'il a été analysé : sert à savoir si c'est encore le même.
+  const [analyzedText, setAnalyzedText] = React.useState("");
+
+  // Réponses déjà obtenues par clause (détail, recommandations, jurisprudence) :
+  // une clause rouverte s'affiche aussitôt. Vidée à chaque nouvelle analyse.
+  const clauseCache = React.useRef<ClauseCache>(new Map());
 
   // Lecture du document à l'ouverture, pour pré-remplir le formulaire (IA).
+  // L'outil reste en mémoire quand on le quitte : au retour sur le formulaire,
+  // le document est relu ; s'il n'a pas changé, rien n'est redemandé à l'IA.
   React.useEffect(() => {
+    if (!active || screen !== "form") return;
     getDocumentText()
       .then(setDocumentText)
       .catch(() => {
         /* best-effort */
       });
-  }, []);
+  }, [active]);
 
   /** Lance l'analyse avec le contexte du formulaire (texte lu à la volée). */
   const handleAnalyze = async (context: AnalysisContext) => {
@@ -54,6 +70,10 @@ const Analyzer: React.FC<Props> = ({ onSessionExpired }) => {
       return;
     }
 
+    setAnalysisContext(context);
+    setAnalyzedText(text);
+    setDocumentText(text);
+    clauseCache.current = new Map();
     setScreen("results");
     setAnalyzing(true);
     setSelected(null);
@@ -92,6 +112,13 @@ const Analyzer: React.FC<Props> = ({ onSessionExpired }) => {
   /** Retour au formulaire pour relancer une analyse (efface les surlignages). */
   const handleNewAnalysis = async () => {
     await clearHighlights().catch(() => {});
+    clauseCache.current = new Map();
+    // Le document a pu être modifié depuis l'analyse : on le relit.
+    getDocumentText()
+      .then(setDocumentText)
+      .catch(() => {
+        /* best-effort */
+      });
     setClauses([]);
     setMissingIds([]);
     setSelected(null);
@@ -104,6 +131,8 @@ const Analyzer: React.FC<Props> = ({ onSessionExpired }) => {
     return (
       <ClauseDetail
         clause={selected}
+        context={analysisContext}
+        cache={entryFor(clauseCache.current, selected.id)}
         onClose={() => setSelected(null)}
         onApplied={(id) => setAppliedIds((prev) => (prev.includes(id) ? prev : [...prev, id]))}
       />
@@ -112,7 +141,18 @@ const Analyzer: React.FC<Props> = ({ onSessionExpired }) => {
 
   /* ---------- Formulaire de contexte ---------- */
   if (screen === "form") {
-    return <AnalysisForm documentText={documentText} analyzing={analyzing} status={status} onSubmit={handleAnalyze} />;
+    return (
+      <AnalysisForm
+        documentText={documentText}
+        analyzing={analyzing}
+        status={status}
+        onSubmit={handleAnalyze}
+        // « Nouvelle analyse » du même document : on retrouve ce qui avait été
+        // saisi, sans redemander à l'IA de reconnaître le même contrat. Si le
+        // document a changé entre-temps, la détection repart normalement.
+        initialContext={documentText && documentText === analyzedText ? analysisContext : undefined}
+      />
+    );
   }
 
   /* ---------- Résultats : liste des clauses ---------- */

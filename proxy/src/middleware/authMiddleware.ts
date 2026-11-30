@@ -49,6 +49,14 @@ export function proxyAuthMiddleware( req: Request, res: Response, next: NextFunc
 
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET!) as AuthPayload;
+    // Un jeton de session porte toujours l'identifiant de l'utilisateur. Sans
+    // ce contrôle, tout autre jeton signé avec la même clé (le `state` OAuth
+    // l'était) ouvrait une session sans utilisateur, que les routes d'IA
+    // acceptaient sans quota.
+    if (typeof payload.userId !== "number") {
+      res.status(401).json({ success: false, message: "Token invalide ou expiré" });
+      return;
+    }
     res.locals.userId = payload.userId;
     res.locals.role = payload.role ?? "USER";
 

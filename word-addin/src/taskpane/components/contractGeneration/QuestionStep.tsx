@@ -63,7 +63,6 @@ const QuestionStep: React.FC<Props> = ({ question, index, total, previous, onAns
         </form>
       </div>
 
-      {isLast && <p className="lj-muted" style={{ margin: "10px 0 0" }}>Dernière question : le contrat sera rédigé juste après.</p>}
 
       <div className="lj-gen-nav">
         {onPrevious ? (

@@ -1,6 +1,9 @@
 import { Request, Response, NextFunction } from "express";
 import { prisma } from "../../prisma/singletonPrisma.js";
 
+/** Dernière fois où l'on a noté l'activité de chaque utilisateur (mémoire du processus). */
+const derniereActiviteNotee = new Map<number, number>();
+const INTERVALLE_ACTIVITE_MS = 5 * 60 * 1000;
 
 
 export async function authMiddleware(
@@ -37,12 +40,19 @@ export async function authMiddleware(
     }
 
 
-    await prisma.user.update({
-      where : { idUser : userId},
-      data : {
-        lastConnected : new Date()
-      }
-    })
+    // Date de dernière activité : notée au plus une fois toutes les 5 minutes
+    // par utilisateur, et sans faire attendre la requête. Elle était écrite
+    // (transaction + relecture de la ligne) avant CHAQUE requête authentifiée.
+    const maintenant = Date.now();
+    if (maintenant - (derniereActiviteNotee.get(userId) ?? 0) > INTERVALLE_ACTIVITE_MS) {
+      derniereActiviteNotee.set(userId, maintenant);
+      void prisma.user
+        .updateMany({ where: { idUser: userId }, data: { lastConnected: new Date() } })
+        .catch((err: unknown) => {
+          derniereActiviteNotee.delete(userId); // on réessaiera à la prochaine requête
+          console.error("[authMiddleware] lastConnected :", (err as Error)?.message);
+        });
+    }
 
     req.idUser = String(userId);
     req.role = (req.headers["x-user-role"] as string) || "USER";

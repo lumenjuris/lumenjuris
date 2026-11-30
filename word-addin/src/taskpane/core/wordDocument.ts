@@ -1,5 +1,5 @@
 import { ClauseRisk } from "./types";
-/* global Word, Office, OfficeExtension */
+/* global Word, Office, OfficeExtension, btoa */
 
 /**
  * Intégration document Word : lecture du texte, surlignage des clauses à
@@ -40,7 +40,9 @@ const isWeb = (): boolean => {
 
 const highlightFor = (riskScore: number): string => {
   if (isWeb()) return riskScore >= 4 ? "#FCA5A5" : riskScore >= 3 ? "#FDBA74" : "#FDE68A";
-  return riskScore >= 4 ? "pink" : riskScore >= 3 ? "yellow" : "turquoise";
+  // « pink » de la palette Word est un magenta qui tire sur le violet : le
+  // risque élevé est en rouge, comme les pastilles du volet.
+  return riskScore >= 4 ? "red" : riskScore >= 3 ? "yellow" : "turquoise";
 };
 
 const supportsTracking = (): boolean =>
@@ -56,6 +58,78 @@ export async function getDocumentText(): Promise<string> {
     text = body.text;
   });
   return text;
+}
+
+/** Texte du passage sélectionné dans le document (vide si rien n'est sélectionné). */
+export async function getSelectionText(): Promise<string> {
+  let text = "";
+  await Word.run(async (context) => {
+    const selection = context.document.getSelection();
+    selection.load("text");
+    await context.sync();
+    text = selection.text;
+  });
+  return text;
+}
+
+/* ------------------------- Document complet (fichier .docx) ------------------------- */
+
+/** Nom du document ouvert, sans dossier ; « Document Word.docx » s'il n'a jamais été enregistré. */
+export function getDocumentFilename(): string {
+  let name = "";
+  try {
+    const url = Office.context.document.url || "";
+    name = decodeURIComponent(url.split(/[\\/]/).pop() || "").split("?")[0];
+  } catch {
+    /* document non enregistré */
+  }
+  if (!name) return "Document Word.docx";
+  return /\.docx$/i.test(name) ? name : `${name.replace(/\.[^.]+$/, "")}.docx`;
+}
+
+/** Octets → base64, par blocs (String.fromCharCode refuse les très longues listes). */
+function bytesToBase64(slices: number[][]): string {
+  let binary = "";
+  for (const slice of slices) {
+    for (let i = 0; i < slice.length; i += 8192) {
+      binary += String.fromCharCode.apply(null, slice.slice(i, i + 8192));
+    }
+  }
+  return btoa(binary);
+}
+
+/**
+ * Le document ouvert, au format .docx encodé en base64 — pour l'importer comme
+ * modèle exactement comme un fichier déposé sur la plateforme.
+ */
+export function getDocumentAsDocxBase64(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    Office.context.document.getFileAsync(Office.FileType.Compressed, { sliceSize: 262144 }, (result) => {
+      if (result.status !== Office.AsyncResultStatus.Succeeded) {
+        reject(new Error(result.error?.message || "Lecture du document impossible."));
+        return;
+      }
+      const file = result.value;
+      const slices: number[][] = [];
+      const readSlice = (index: number) => {
+        file.getSliceAsync(index, (sliceResult) => {
+          if (sliceResult.status !== Office.AsyncResultStatus.Succeeded) {
+            file.closeAsync();
+            reject(new Error(sliceResult.error?.message || "Lecture du document impossible."));
+            return;
+          }
+          slices.push(sliceResult.value.data as number[]);
+          if (index + 1 < file.sliceCount) {
+            readSlice(index + 1);
+          } else {
+            file.closeAsync();
+            resolve(bytesToBase64(slices));
+          }
+        });
+      };
+      readSlice(0);
+    });
+  });
 }
 
 /* ------------------------- Construction des recherches ------------------------- */
@@ -455,12 +529,21 @@ const VARIABLE_RE = /\{\{([a-zA-Z0-9_]+)\}\}/g;
 /** Tag du content control qui enveloppe un contrat inséré. */
 export const CONTRACT_TAG = "lumen-contract";
 
-/** Couleur de surlignage des champs restant à compléter (palette compatible desktop). */
-const PLACEHOLDER_HIGHLIGHT = "yellow";
+/** Tag du content control qui porte un champ du contrat : `lumen-var-<id>`. */
+const FIELD_TAG_PREFIX = "lumen-var-";
+/**
+ * Champ pas encore rempli : « [Libellé] » en gris-bleu, sans surlignage (le
+ * jaune sautait aux yeux). Le cadre du champ n'apparaît qu'au survol ou au clic.
+ */
+const PLACEHOLDER_COLOR = "#64748B";
+/** Champ rempli : couleur de texte ordinaire. */
+const FILLED_COLOR = "#000000";
 
 interface Segment {
   text: string;
-  /** Champ non rempli : affiché « [Libellé] » et surligné. */
+  /** Segment issu d'un champ {{id}} : il est ancré pour pouvoir être rempli ensuite. */
+  fieldId?: string;
+  /** Champ non rempli : affiché « [Libellé] ». */
   placeholder?: boolean;
 }
 
@@ -471,7 +554,7 @@ function toSegments(content: string, values: Record<string, string>, labels: Rec
   content.replace(VARIABLE_RE, (match, id: string, offset: number) => {
     if (offset > last) out.push({ text: content.slice(last, offset) });
     const value = (values[id] ?? "").trim();
-    out.push(value ? { text: value } : { text: `[${labels[id] ?? id}]`, placeholder: true });
+    out.push(value ? { text: value, fieldId: id } : { text: `[${labels[id] ?? id}]`, fieldId: id, placeholder: true });
     last = offset + match.length;
     return match;
   });
@@ -481,9 +564,10 @@ function toSegments(content: string, values: Record<string, string>, labels: Rec
 
 /**
  * Insère le contrat à la position du curseur : titre, articles (Titre 2) et
- * paragraphes. Les champs remplis sont substitués ; les champs vides restent
- * sous la forme « [Libellé] », surlignés en jaune pour être complétés dans Word.
- * Le tout est enveloppé dans un content control `lumen-contract`.
+ * paragraphes. Chaque champ est ancré dans un content control `lumen-var-<id>` :
+ * il peut ainsi être rempli plus tard depuis le volet (fillContractFields),
+ * partout où il apparaît. Les champs vides s'affichent « [Libellé] », en
+ * gris-bleu. Le tout est enveloppé dans un content control `lumen-contract`.
  */
 export async function insertContract(
   draft: { title: string; variables: { id: string; label: string }[]; sections: { heading?: string; content: string }[] },
@@ -491,28 +575,70 @@ export async function insertContract(
 ): Promise<{ remaining: number }> {
   const labels: Record<string, string> = {};
   draft.variables.forEach((v) => (labels[v.id] = v.label));
+  await beginContract(draft.title);
+  return appendContractSections(draft.sections, values, labels);
+}
+
+/**
+ * Commence un contrat à la position du curseur : son titre, dans le content
+ * control `lumen-contract` qui recevra ensuite les articles (voir
+ * appendContractSections). Permet d'insérer le contrat au fur et à mesure
+ * que l'IA le rédige.
+ */
+export async function beginContract(title: string): Promise<void> {
+  await Word.run(async (context) => {
+    const selection = context.document.getSelection();
+    const first = selection.insertParagraph(title, Word.InsertLocation.after);
+    first.styleBuiltIn = Word.BuiltInStyleName.title;
+    const control = first.getRange(Word.RangeLocation.whole).insertContentControl();
+    control.tag = CONTRACT_TAG;
+    control.title = "Contrat Lumen Juris";
+    control.appearance = Word.ContentControlAppearance.hidden;
+    first.select(Word.SelectionMode.start);
+    await context.sync();
+  });
+}
+
+/**
+ * Ajoute des articles à la fin du dernier contrat commencé (beginContract).
+ * Renvoie le nombre de champs laissés vides dans ces articles.
+ */
+export async function appendContractSections(
+  sections: { heading?: string; content: string }[],
+  values: Record<string, string>,
+  labels: Record<string, string>
+): Promise<{ remaining: number }> {
   let remaining = 0;
 
   await Word.run(async (context) => {
-    const selection = context.document.getSelection();
-    // Point d'ancrage : un paragraphe vide inséré au curseur, que l'on remplit ensuite.
-    let cursor = selection.insertParagraph("", Word.InsertLocation.after);
+    const controls = context.document.contentControls.getByTag(CONTRACT_TAG);
+    controls.load("items");
+    await context.sync();
+    if (controls.items.length === 0) throw new Error("Le contrat n'est plus dans le document.");
+    // Le contrat en cours est le dernier inséré.
+    const contract = controls.items[controls.items.length - 1];
 
-    const addParagraph = (segments: Segment[], style?: Word.BuiltInStyleName) => {
-      const p = cursor.insertParagraph("", Word.InsertLocation.after);
-      if (style) p.styleBuiltIn = style;
+    const addParagraph = (segments: Segment[], style: Word.BuiltInStyleName) => {
+      const p = contract.insertParagraph("", Word.InsertLocation.end);
+      p.styleBuiltIn = style;
       segments.forEach((seg) => {
         if (!seg.text) return;
         const range = p.insertText(seg.text, Word.InsertLocation.end);
-        range.font.highlightColor = seg.placeholder ? PLACEHOLDER_HIGHLIGHT : null;
-        if (seg.placeholder) remaining += 1;
+        range.font.highlightColor = null;
+        if (seg.fieldId) {
+          const field = range.insertContentControl();
+          field.tag = `${FIELD_TAG_PREFIX}${seg.fieldId}`;
+          field.title = (labels[seg.fieldId] ?? seg.fieldId).slice(0, 60);
+          field.appearance = Word.ContentControlAppearance.boundingBox;
+          if (seg.placeholder) {
+            range.font.color = PLACEHOLDER_COLOR;
+            remaining += 1;
+          }
+        }
       });
-      cursor = p;
-      return p;
     };
 
-    const first = addParagraph([{ text: draft.title }], Word.BuiltInStyleName.title);
-    draft.sections.forEach((section) => {
+    sections.forEach((section) => {
       if (section.heading) addParagraph(toSegments(section.heading, values, labels), Word.BuiltInStyleName.heading2);
       section.content
         .split(/\n+/)
@@ -520,17 +646,99 @@ export async function insertContract(
         .filter(Boolean)
         .forEach((line) => addParagraph(toSegments(line, values, labels), Word.BuiltInStyleName.normal));
     });
-
-    // Enveloppe le contrat complet pour pouvoir le retrouver plus tard.
-    const whole = first.getRange(Word.RangeLocation.whole).expandTo(cursor.getRange(Word.RangeLocation.whole));
-    const control = whole.insertContentControl();
-    control.tag = CONTRACT_TAG;
-    control.title = "Contrat Lumen Juris";
-    control.appearance = Word.ContentControlAppearance.hidden;
-
-    first.select(Word.SelectionMode.start);
     await context.sync();
   });
 
   return { remaining };
+}
+
+/**
+ * Remplit, dans le document, les champs d'un contrat déjà inséré : chaque
+ * valeur est écrite partout où son champ apparaît. Une valeur vide remet le
+ * repère « [Libellé] ». Renvoie le nombre de champs mis à jour et de ceux qui
+ * restent à compléter ; `found` vaut 0 si le contrat a été retiré du document.
+ */
+/** Surlignage passager des champs qui viennent d'être remplis (vert pâle sur le web, vert sur Word bureau). */
+const flashColor = (): string => (isWeb() ? "#BBF7D0" : "BrightGreen");
+
+/** Durée pendant laquelle les champs remplis restent surlignés. */
+const FLASH_MS = 5000;
+
+/**
+ * @param flash Champs à faire ressortir : ceux qui viennent d'être remplis
+ *   sont surlignés quelques secondes et le document défile jusqu'au premier.
+ */
+export async function fillContractFields(
+  variables: { id: string; label: string }[],
+  values: Record<string, string>,
+  flash: string[] = []
+): Promise<{ found: number; remaining: number }> {
+  let found = 0;
+  let remaining = 0;
+  const lit: string[] = [];
+
+  await Word.run(async (context) => {
+    const groups = variables.map((variable) => {
+      const controls = context.document.contentControls.getByTag(`${FIELD_TAG_PREFIX}${variable.id}`);
+      controls.load("items");
+      return { variable, controls };
+    });
+    await context.sync();
+
+    let first: Word.Range | null = null;
+    groups.forEach(({ variable, controls }) => {
+      const value = (values[variable.id] ?? "").trim();
+      const shine = Boolean(value) && flash.indexOf(variable.id) !== -1;
+      if (shine && controls.items.length > 0) lit.push(variable.id);
+      controls.items.forEach((control) => {
+        found += 1;
+        if (!value) remaining += 1;
+        const range = control.insertText(value || `[${variable.label}]`, Word.InsertLocation.replace);
+        range.font.color = value ? FILLED_COLOR : PLACEHOLDER_COLOR;
+        range.font.highlightColor = shine ? flashColor() : null;
+        if (shine && !first) first = range;
+      });
+    });
+    // Montre où le remplissage a eu lieu, sans déplacer le curseur de saisie au-delà.
+    if (first) (first as Word.Range).select(Word.SelectionMode.start);
+    await context.sync();
+  });
+
+  if (lit.length > 0) {
+    setTimeout(() => {
+      void clearFieldHighlights(lit).catch(() => undefined);
+    }, FLASH_MS);
+  }
+  return { found, remaining };
+}
+
+/** Retire le surlignage passager posé par fillContractFields. */
+async function clearFieldHighlights(ids: string[]): Promise<void> {
+  await Word.run(async (context) => {
+    const groups = ids.map((id) => {
+      const controls = context.document.contentControls.getByTag(`${FIELD_TAG_PREFIX}${id}`);
+      controls.load("items");
+      return controls;
+    });
+    await context.sync();
+    groups.forEach((controls) =>
+      controls.items.forEach((control) => {
+        control.getRange(Word.RangeLocation.content).font.highlightColor = null;
+      })
+    );
+    await context.sync();
+  });
+}
+
+/** Amène à l'écran, dans le document, la première occurrence d'un champ du contrat. */
+export async function showContractField(fieldId: string): Promise<void> {
+  await Word.run(async (context) => {
+    const controls = context.document.contentControls.getByTag(`${FIELD_TAG_PREFIX}${fieldId}`);
+    controls.load("items");
+    await context.sync();
+    if (controls.items.length > 0) {
+      controls.items[0].select();
+      await context.sync();
+    }
+  });
 }

@@ -56,6 +56,11 @@ app.use(
       "https://staging.lumenjuris.com",
     ],
     credentials: true,
+    // Le navigateur garde 10 minutes l'autorisation d'appeler le relais depuis
+    // un autre domaine. Sans cela, presque chaque appel (tous ceux du
+    // complément Word, la moitié de ceux du site) était précédé d'un
+    // aller-retour de vérification.
+    maxAge: 600,
   }),
 );
 
@@ -102,8 +107,24 @@ app.get("/api/google", (req, res) => { res.redirect(`${BACKNODE_URL}/auth/google
 app.get("/api/microsoft", (req, res) => { res.redirect(`${BACKNODE_URL}/auth/microsoft`) });
 
 
+// L'hébergeur endort les serveurs sans visite : le moteur Python met une
+// quinzaine de secondes à repartir, backNode deux. Le site et le complément
+// appellent /health dès leur ouverture : on en profite pour réveiller aussi
+// ces deux-là, au plus une fois par minute, sans faire attendre la réponse.
+let dernierReveil = 0;
+function reveillerLesMoteurs(): void {
+  const maintenant = Date.now();
+  if (maintenant - dernierReveil < 60_000) return;
+  dernierReveil = maintenant;
+  for (const base of [BACKEND_URL, BACKNODE_URL]) {
+    if (!base) continue;
+    fetch(`${base}/health`, { signal: AbortSignal.timeout(30_000) }).catch(() => { });
+  }
+}
+
 // Health pour tester le serveur
 app.get("/health", (req: Request, res: Response) => {
+  reveillerLesMoteurs();
   return res.send({
     status: "OK",
     port: PORT,

@@ -3,8 +3,15 @@ import LoginScreen from "./auth/LoginScreen";
 import { Menus, Page } from "./menu/Menus";
 import Analyzer from "./analyzer/Analyzer";
 import ContractGeneration from "./contractGeneration/ContractGeneration";
+import TemplateLibrary from "./templates/TemplateLibrary";
+import LegalChat from "./chat/LegalChat";
 import { Status } from "./common/StatusMessage";
-import { clearToken, getToken } from "../core/lumenService";
+import { clearToken, getToken, wakeEngines } from "../core/lumenService";
+
+/** Outils d'IA gardés en mémoire une fois ouverts (voir plus bas). */
+type KeptTool = "analyzer" | "generateurContract" | "chatJuridique";
+
+const AUCUN_OUTIL: Record<KeptTool, boolean> = { analyzer: false, generateurContract: false, chatJuridique: false };
 
 /**
  * Racine du volet : connexion obligatoire, puis menu + vue choisie
@@ -14,6 +21,24 @@ const App: React.FC = () => {
   const [authed, setAuthed] = React.useState<boolean>(() => Boolean(getToken()));
   const [loginNotice, setLoginNotice] = React.useState<Status | null>(null);
   const [currentPage, setCurrentPage] = React.useState<Page>("");
+  // L'analyse et la rédaction restent montées (masquées) quand on revient à
+  // l'accueil ou qu'on change d'outil : sinon leurs résultats — parfois deux
+  // minutes d'IA, et un crédit — étaient perdus et à refaire.
+  const [opened, setOpened] = React.useState<Record<KeptTool, boolean>>(AUCUN_OUTIL);
+
+  // Dès que l'utilisateur est connecté, on réveille les moteurs endormis par
+  // l'hébergeur, pour que sa première action n'attende pas leur démarrage.
+  React.useEffect(() => {
+    if (authed) wakeEngines();
+  }, [authed]);
+
+  const openPage = (page: Page) => {
+    if (page === "analyzer" || page === "generateurContract" || page === "chatJuridique") {
+      setOpened((prev) => (prev[page] ? prev : { ...prev, [page]: true }));
+    }
+    if (page !== "") wakeEngines(); // volet resté ouvert longtemps : les moteurs se sont rendormis
+    setCurrentPage(page);
+  };
 
   /** Session invalide ou déconnexion volontaire : retour à l'écran de connexion. */
   const signOut = (notice: Status | null) => {
@@ -21,6 +46,8 @@ const App: React.FC = () => {
     setLoginNotice(notice);
     setAuthed(false);
     setCurrentPage("");
+    // Rien d'un compte ne doit rester en mémoire pour le suivant.
+    setOpened(AUCUN_OUTIL);
   };
 
   /* ---------- Connexion obligatoire (première exécution) ---------- */
@@ -40,7 +67,7 @@ const App: React.FC = () => {
   return (
     <main className="lj-content">
       <header className="lj-topbar">
-        <button type="button" className="lj-logout lj-topbar-brand" onClick={() => setCurrentPage("")} title="Accueil">
+        <button type="button" className="lj-logout lj-topbar-brand" onClick={() => openPage("")} title="Accueil">
           <img src="assets/icon-64.png" alt="" />
           Lumen Juris
         </button>
@@ -49,10 +76,26 @@ const App: React.FC = () => {
         </button>
       </header>
 
-      <Menus currentPage={currentPage} setCurrentPage={setCurrentPage} />
+      <Menus currentPage={currentPage} setCurrentPage={openPage} />
 
-      {currentPage === "analyzer" && <Analyzer onSessionExpired={signOut} />}
-      {currentPage === "generateurContract" && <ContractGeneration onSessionExpired={signOut} />}
+      {opened.analyzer && (
+        <div hidden={currentPage !== "analyzer"}>
+          <Analyzer active={currentPage === "analyzer"} onSessionExpired={signOut} />
+        </div>
+      )}
+      {opened.generateurContract && (
+        <div hidden={currentPage !== "generateurContract"}>
+          <ContractGeneration onSessionExpired={signOut} />
+        </div>
+      )}
+      {opened.chatJuridique && (
+        <div hidden={currentPage !== "chatJuridique"}>
+          <LegalChat onSessionExpired={signOut} />
+        </div>
+      )}
+      {currentPage === "templateLibrary" && (
+        <TemplateLibrary onSessionExpired={signOut} />
+      )}
     </main>
   );
 };
