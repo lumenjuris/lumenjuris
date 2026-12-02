@@ -1,8 +1,8 @@
 import * as React from "react";
-import { FiChevronRight, FiEdit3, FiLayers, FiMessageSquare, FiSearch } from "react-icons/fi";
+import { FiChevronRight, FiEdit3, FiLayers, FiMessageSquare, FiPenTool, FiSearch } from "react-icons/fi";
 
 /** Vues accessibles depuis le menu ("" = accueil : choix de l'outil). */
-export type Page = "" | "analyzer" | "generateurContract" | "templateLibrary" | "chatJuridique";
+export type Page = "" | "analyzer" | "generateurContract" | "templateLibrary" | "signature" | "chatJuridique";
 
 interface MenusProps {
   currentPage: Page;
@@ -27,6 +27,12 @@ const ITEMS: { page: Exclude<Page, "">; label: string; description: string; icon
     label: "Créer un contrat depuis un modèle",
     description: "Insérer un de vos modèles, ou faire un modèle du document ouvert.",
     icon: <FiLayers />,
+  },
+  {
+    page: "signature",
+    label: "Faire signer le contrat",
+    description: "Signature électronique du document ouvert, envoyée à votre cocontractant.",
+    icon: <FiPenTool />,
   },
   {
     page: "chatJuridique",

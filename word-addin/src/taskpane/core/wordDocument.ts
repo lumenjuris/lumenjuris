@@ -103,8 +103,20 @@ function bytesToBase64(slices: number[][]): string {
  * modèle exactement comme un fichier déposé sur la plateforme.
  */
 export function getDocumentAsDocxBase64(): Promise<string> {
+  return getDocumentFileBase64(Office.FileType.Compressed);
+}
+
+/**
+ * Document ouvert converti en PDF par Word (base64) — c'est ce PDF qui est
+ * envoyé pour signature, comme le fichier déposé sur la plateforme.
+ */
+export function getDocumentAsPdfBase64(): Promise<string> {
+  return getDocumentFileBase64(Office.FileType.Pdf);
+}
+
+function getDocumentFileBase64(fileType: Office.FileType): Promise<string> {
   return new Promise((resolve, reject) => {
-    Office.context.document.getFileAsync(Office.FileType.Compressed, { sliceSize: 262144 }, (result) => {
+    Office.context.document.getFileAsync(fileType, { sliceSize: 262144 }, (result) => {
       if (result.status !== Office.AsyncResultStatus.Succeeded) {
         reject(new Error(result.error?.message || "Lecture du document impossible."));
         return;

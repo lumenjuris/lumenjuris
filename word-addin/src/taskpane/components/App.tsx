@@ -5,13 +5,14 @@ import Analyzer from "./analyzer/Analyzer";
 import ContractGeneration from "./contractGeneration/ContractGeneration";
 import TemplateLibrary from "./templates/TemplateLibrary";
 import LegalChat from "./chat/LegalChat";
+import SignaturePanel from "./signature/SignaturePanel";
 import { Status } from "./common/StatusMessage";
 import { clearToken, getToken, wakeEngines } from "../core/lumenService";
 
 /** Outils d'IA gardés en mémoire une fois ouverts (voir plus bas). */
-type KeptTool = "analyzer" | "generateurContract" | "chatJuridique";
+type KeptTool = "analyzer" | "generateurContract" | "chatJuridique" | "signature";
 
-const AUCUN_OUTIL: Record<KeptTool, boolean> = { analyzer: false, generateurContract: false, chatJuridique: false };
+const AUCUN_OUTIL: Record<KeptTool, boolean> = { analyzer: false, generateurContract: false, chatJuridique: false, signature: false };
 
 /**
  * Racine du volet : connexion obligatoire, puis menu + vue choisie
@@ -33,7 +34,7 @@ const App: React.FC = () => {
   }, [authed]);
 
   const openPage = (page: Page) => {
-    if (page === "analyzer" || page === "generateurContract" || page === "chatJuridique") {
+    if (page === "analyzer" || page === "generateurContract" || page === "chatJuridique" || page === "signature") {
       setOpened((prev) => (prev[page] ? prev : { ...prev, [page]: true }));
     }
     if (page !== "") wakeEngines(); // volet resté ouvert longtemps : les moteurs se sont rendormis
@@ -91,6 +92,11 @@ const App: React.FC = () => {
       {opened.chatJuridique && (
         <div hidden={currentPage !== "chatJuridique"}>
           <LegalChat onSessionExpired={signOut} />
+        </div>
+      )}
+      {opened.signature && (
+        <div hidden={currentPage !== "signature"}>
+          <SignaturePanel onSessionExpired={signOut} />
         </div>
       )}
       {currentPage === "templateLibrary" && (

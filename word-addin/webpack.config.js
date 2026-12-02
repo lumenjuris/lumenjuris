@@ -76,6 +76,9 @@ module.exports = async (env, options) => {
             from: "src/auth/auth-dialog.html",
             to: "auth-dialog.html",
           },
+          // Lecteur de PDF de la signature (le même que la plateforme), chargé à la demande.
+          { from: "node_modules/pdfjs-dist/legacy/build/pdf.min.js", to: "pdf.min.js" },
+          { from: "node_modules/pdfjs-dist/legacy/build/pdf.worker.min.js", to: "pdf.worker.min.js" },
           {
             from: "assets/*",
             to: "assets/[name][ext][query]",

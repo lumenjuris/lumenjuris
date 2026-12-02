@@ -436,6 +436,25 @@
         .lj-chat-form { display: flex; align-items: flex-end; gap: 6px; margin-top: 8px; }
         .lj-chat-form .lj-textarea { flex: 1; min-width: 0; margin-bottom: 0; min-height: 32px; max-height: 130px; resize: none; }
         .lj-tpl-import { display: flex; align-items: center; gap: 6px; }
+        /* Signature électronique */
+        .lj-sign-pages { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 6px; }
+        .lj-sign-frame { position: relative; border: 1px solid var(--lj-line); border-radius: 6px; overflow: hidden; background: #ffffff; line-height: 0; touch-action: none; }
+        .lj-sign-frame canvas { display: block; }
+        .lj-sign-zone { position: absolute; display: flex; align-items: center; justify-content: center; border: 1.5px dashed; border-radius: 4px; font-size: 9.5px; font-weight: 700; line-height: 1; overflow: hidden; user-select: none; }
+        .lj-sign-zone.movable { cursor: grab; touch-action: none; }
+        .lj-sign-zone.movable:active { cursor: grabbing; }
+        .lj-sign-zone img { max-width: 100%; max-height: 100%; }
+        .lj-sign-pad .lj-tabs { margin-bottom: 8px; }
+        .lj-sign-canvas { display: block; width: 100%; height: auto; border: 1px dashed #cbd5e1; border-radius: 8px; background: #ffffff; }
+        .lj-sign-canvas.draw { cursor: crosshair; touch-action: none; }
+        .lj-sign-code { text-align: center; font-family: Consolas, monospace; font-size: 20px; letter-spacing: 0.4em; }
+        .lj-sign-consent { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--lj-line); border-radius: 8px; background: var(--lj-brand-bg); font-size: 11.5px; color: #475569; cursor: pointer; }
+        .lj-sign-consent input { margin-top: 2px; flex-shrink: 0; }
+        .lj-sign-status { flex-shrink: 0; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; background: #f1f5f9; color: #64748b; white-space: nowrap; }
+        .lj-sign-status.sent { background: #fef3c7; color: #92400e; }
+        .lj-sign-status.partially_signed { background: #dbeafe; color: #1e40af; }
+        .lj-sign-status.signed { background: #d1fae5; color: #065f46; }
+        .lj-sign-status.declined { background: #fee2e2; color: #991b1b; }
         .lj-prefill-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
         .lj-prefill-head .lj-logout { padding: 0; white-space: nowrap; }
         .lj-prefill-list { list-style: none; margin: 4px 0 0; padding: 0; border: 1px solid var(--lj-line); border-radius: 8px; overflow: hidden; }
