@@ -1,6 +1,7 @@
 import express from "express";
 import type { Request, Response, Router } from "express";
 import { User } from "../services/classUser.js";
+import { Invitation } from "../services/classInvitation.js";
 import { Token } from "../services/classToken.js";
 import { Mailer } from "../infrastructure/mailer/classMailer.js";
 import {
@@ -262,7 +263,7 @@ routerUser.get(
     try {
       const { token } = req.params;
 
-      const result = await validateToken(token);
+      const result = await validateToken(token, "verifyAccount");
       if (!result.valid) {
         return res.redirect(
           `${process.env.HOST_FRONT}/verify-account?reason=${result.reason}`,
@@ -1298,6 +1299,91 @@ routerUser.post("/updatepassword", async (req: Request, res: Response) => {
       message:
         "Une erreur est survenue lors de la réinitialisation du mot de passe.",
     });
+  }
+});
+
+const MESSAGES_INVITATION = {
+  invalid: "Ce lien d'accès n'est pas valide.",
+  "already-used": "Ce lien a déjà servi. Votre compte est actif : connectez-vous.",
+  expired: "Ce lien a expiré ou a été remplacé par un plus récent. Demandez une nouvelle invitation.",
+};
+
+// Jeton remplacé par un renvoi : son état EXPIRED mérite le même message
+// qu'une date dépassée, là où validateToken répond « invalid ».
+async function lireInvitation(token: unknown) {
+  if (typeof token !== "string" || !token) {
+    return { ok: false as const, message: MESSAGES_INVITATION.invalid };
+  }
+  const result = await validateToken(token, "invitation");
+  if (result.valid) return { ok: true as const, tokenEntry: result.tokenEntry };
+
+  const remplace =
+    result.reason === "invalid" &&
+    (await prisma.token.findFirst({
+      where: { tokenHash: hashToken(token), type: "invitation", status: "EXPIRED" },
+      select: { idToken: true },
+    }));
+  return { ok: false as const, message: MESSAGES_INVITATION[remplace ? "expired" : result.reason] };
+}
+
+// Invitation envoyée depuis le monitoring : la page d'activation vérifie le
+// lien à l'ouverture, avant de demander un mot de passe.
+routerUser.post("/invitation/verify", async (req: Request, res: Response) => {
+  try {
+    const invitation = await lireInvitation(req.body?.token);
+    if (!invitation.ok) {
+      return res.status(400).json({ success: false, message: invitation.message });
+    }
+    const user = await prisma.user.findUnique({
+      where: { idUser: invitation.tokenEntry.userId },
+      select: { email: true, prenom: true, isVerified: true, isBanned: true },
+    });
+    if (!user || user.isBanned) {
+      return res.status(400).json({ success: false, message: MESSAGES_INVITATION.invalid });
+    }
+    if (user.isVerified) {
+      return res.status(400).json({ success: false, message: MESSAGES_INVITATION["already-used"] });
+    }
+    return res.json({ success: true, data: { email: user.email, prenom: user.prenom } });
+  } catch (err) {
+    console.error("Erreur lors de la lecture d'une invitation:", err);
+    return res.status(500).json({ success: false, message: "Une erreur est survenue, veuillez réessayer." });
+  }
+});
+
+routerUser.post("/invitation/accept", async (req: Request, res: Response) => {
+  try {
+    const { token, password, cgu } = req.body ?? {};
+
+    const forcePassword = validatePasswordStrength(password);
+    if (!forcePassword.valide) {
+      return res.status(400).json({ success: false, message: forcePassword.message });
+    }
+    if (cgu !== true) {
+      return res.status(400).json({
+        success: false,
+        message: "Les conditions générales d'utilisation doivent être acceptées.",
+      });
+    }
+
+    const invitation = await lireInvitation(token);
+    if (!invitation.ok) {
+      return res.status(400).json({ success: false, message: invitation.message });
+    }
+
+    const { idToken, userId } = invitation.tokenEntry;
+    const user = await new Invitation().accepter(idToken, userId, password);
+    if (!user) {
+      return res.status(400).json({ success: false, message: MESSAGES_INVITATION["already-used"] });
+    }
+
+    // Sans effet si une formule a été attribuée à l'invitation.
+    await new Subscription().activateFreemium(user.idUser);
+    createCookieAuth(user.idUser, user.role, res);
+    return res.json({ success: true, message: "Votre accès est activé." });
+  } catch (err) {
+    console.error("Erreur lors de l'activation d'une invitation:", err);
+    return res.status(500).json({ success: false, message: "Une erreur est survenue, veuillez réessayer." });
   }
 });
 

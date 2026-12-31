@@ -6,7 +6,11 @@ type TokenType =
   | "verifyAccount"
   | "forgotPassword"
   | "twoFactor"
-  | "deleteAccount";
+  | "deleteAccount"
+  | "invitation";
+
+/** Une invitation attend dans une boîte mail : elle dure plus qu'un code. */
+export const INVITATION_VALIDITE_JOURS = 7;
 
 export class Token {
   private setExpiresAt(type: string) {
@@ -24,6 +28,9 @@ export class Token {
         return today;
       case "deleteAccount":
         today.setMinutes(today.getMinutes() + 15);
+        return today;
+      case "invitation":
+        today.setDate(today.getDate() + INVITATION_VALIDITE_JOURS);
         return today;
       default:
         return null;

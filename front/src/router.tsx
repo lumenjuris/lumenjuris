@@ -66,6 +66,7 @@ const NegotiationGuest = lazyPage(() => import("./page/NegotiationGuest").then((
 const ComprendreContrat = lazyPage(() => import("./components/DashboardComponents/ComprendreContrat").then((m) => ({ default: m.ComprendreContrat })));
 const VerifyAccount = lazyPage(() => import("./page/VerifyAccount").then((m) => ({ default: m.VerifyAccount })));
 const ResetPassword = lazyPage(() => import("./page/ResetPassword").then((m) => ({ default: m.ResetPassword })));
+const Invitation = lazyPage(() => import("./page/Invitation").then((m) => ({ default: m.Invitation })));
 const Sandbox = lazyPage(() => import("./page/Sandbox").then((m) => ({ default: m.Sandbox })));
 const ParamCompte = lazyPage(() => import("./page/ParamCompte").then((m) => ({ default: m.ParamCompte })));
 const Monitoring = lazyPage(() => import("./page/Monitoring").then((m) => ({ default: m.Monitoring })));
@@ -200,6 +201,7 @@ export function App() {
 
           <Route path="/verify-account" element={<VerifyAccount />} />
           <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/invitation" element={<Invitation />} />
 
           <Route element={<PublicLayout />}>
             <Route path="/user/deleteaccount/:token" element={<ConfirmDeleteAccountPage />} />

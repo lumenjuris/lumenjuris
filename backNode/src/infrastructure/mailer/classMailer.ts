@@ -16,6 +16,7 @@ import { templateContractPackDelivery } from "./template/contractPackDelivery.js
 
 import { generateInvoicePDF, type InvoiceData } from "../pdf/invoicePDF.js";
 import { logger } from "../../logger/logger.js";
+import { templateInvitation } from "./template/invitation.js";
 import { templateWelcomeBetatesteur } from "./template/welcomeBetatesteur.js";
 
 
@@ -515,6 +516,18 @@ export class Mailer {
     );
   }
 
+
+  // Envoyé quand un admin ouvre un accès par adresse email (monitoring)
+  async sendInvitation(lien: string, validiteJours: number, prenom?: string): Promise<MailResult> {
+    const html = this.createHtmlFullContent(
+      templateInvitation(lien, this.email, validiteJours, prenom),
+    );
+
+    return this.send(
+      this.createOption(html, "Votre accès à Lumen Juris est prêt"),
+      `L'invitation a été envoyée à ${this.email}.`,
+    );
+  }
 
   // Envoyé quand un admin passe un utilisateur au plan Betatesteur (monitoring)
   async sendNewBetaTesteur(username?: string, expiresAt?: Date): Promise<MailResult> {

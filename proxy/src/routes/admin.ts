@@ -14,6 +14,10 @@ adminRouter.get("/users", auth, (req, res) =>
     relayToNode(req, res, "/admin/users")
 );
 
+adminRouter.post("/users/invite", auth, (req, res) =>
+    relayToNode(req, res, "/admin/users/invite")
+);
+
 adminRouter.patch("/users/:idUser/role", auth, (req, res) =>
     relayToNode(req, res, `/admin/users/${encodeURIComponent(req.params.idUser as string)}/role`)
 );
