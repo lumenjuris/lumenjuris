@@ -5,6 +5,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import crypto from "crypto";
 import { authMiddleware } from "../middleware/authMiddleware.js";
+import { requireAdmin } from "../middleware/requireAdmin.js";
 import { feedBackLimiter } from "../securite/limiter.js";
 const routerFeedback: Router = express.Router();
 
@@ -20,6 +21,8 @@ interface FeedbackEntry {
   context: string;
   page: string;
   userId?: string;
+  /** Personne citée, pour une note saisie à la main depuis le monitoring. */
+  author?: string;
 }
 
 export function readLog(): FeedbackEntry[] {
@@ -77,10 +80,36 @@ routerFeedback.post(
   },
 );
 
+// POST /feedback/note — un admin consigne un retour reçu de vive voix ou par message
+routerFeedback.post("/note", authMiddleware, requireAdmin, (req: Request, res: Response) => {
+  try {
+    const { comment, author } = req.body as { comment?: unknown; author?: unknown };
+    if (typeof comment !== "string" || !comment.trim()) {
+      return res.status(400).json({ success: false, message: "La note est vide." });
+    }
+    const auteur = typeof author === "string" ? author.trim().slice(0, 150) : "";
+
+    const entry: FeedbackEntry = {
+      id: crypto.randomUUID(),
+      date: new Date().toISOString(),
+      comment: comment.trim().slice(0, 5000),
+      context: "Ajoutée à la main",
+      page: "Note",
+      ...(auteur ? { author: auteur } : {}),
+    };
+    writeLog([entry, ...readLog()]);
+    return res.status(201).json({ success: true, data: entry });
+  } catch (err) {
+    console.error("[feedback] POST note error", err);
+    return res.status(500).json({ success: false, message: "Erreur serveur." });
+  }
+});
+
 // GET /feedback — consulter tous les logs (admin/dev)
 routerFeedback.get(
   "/",
   authMiddleware,
+  requireAdmin,
   (_req: Request, res: Response) => {
     try {
       const entries = readLog();
@@ -96,6 +125,7 @@ routerFeedback.get(
 routerFeedback.delete(
   "/bulk",
   authMiddleware,
+  requireAdmin,
   (req: Request, res: Response) => {
     try {
       const idsParam = req.query.ids as string | undefined;
@@ -119,6 +149,7 @@ routerFeedback.delete(
 routerFeedback.delete(
   "/:id",
   authMiddleware,
+  requireAdmin,
   (req: Request, res: Response) => {
     try {
       const { id } = req.params as { id: string };
