@@ -17,7 +17,9 @@ import {
   Shield,
   CheckCircle2,
   Loader2,
+  NotebookPen,
 } from "lucide-react";
+import { FeedbackNoteForm } from "./FeedbackNoteForm";
 import { fetchProxy } from "../../utils/fetchProxy";
 import { readQuotaValue, type PlanQuotas, type QuotaValue } from "../../types/quotas";
 
@@ -28,13 +30,15 @@ function formatQuota(v: QuotaValue): string {
   return String(v.value);
 }
 
-type FeedbackEntry = {
+export type FeedbackEntry = {
   id: string;
   date: string;
   comment: string;
   context: string;
   page: string;
   userId?: string;
+  /** Personne citée dans une note saisie à la main. */
+  author?: string;
 };
 
 type UserDetails = {
@@ -144,6 +148,7 @@ export function FeedbackSection() {
   const [feedbacks, setFeedbacks] = useState<FeedbackEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [noteOpen, setNoteOpen] = useState(false);
 
   const [search, setSearch] = useState("");
   const [filterPage, setFilterPage] = useState("all");
@@ -198,7 +203,8 @@ export function FeedbackSection() {
         (f) =>
           f.comment.toLowerCase().includes(q) ||
           f.context.toLowerCase().includes(q) ||
-          f.page.toLowerCase().includes(q),
+          f.page.toLowerCase().includes(q) ||
+          (f.author ?? "").toLowerCase().includes(q),
       );
     }
     list.sort((a, b) => {
@@ -329,7 +335,22 @@ export function FeedbackSection() {
           </select>
           <span>/ page</span>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setNoteOpen((v) => !v)}
+          className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors"
+        >
+          <NotebookPen className="w-4 h-4" /> Ajouter une note
+        </button>
       </div>
+
+      {noteOpen && (
+        <FeedbackNoteForm
+          onCancel={() => setNoteOpen(false)}
+          onAdded={(note) => { setFeedbacks((prev) => [note, ...prev]); setNoteOpen(false); }}
+        />
+      )}
 
       {/* ── Selection action bar ── */}
       {selectedIds.size > 0 && (
@@ -478,6 +499,11 @@ export function FeedbackSection() {
                         <span className="underline decoration-dotted">· Voir le profil</span>
                       )}
                     </button>
+                  ) : f.author ? (
+                    <span className="flex items-center gap-1.5 text-xs font-medium text-gray-600 dark:text-gray-300">
+                      <User className="w-3.5 h-3.5" />
+                      {f.author}
+                    </span>
                   ) : (
                     <span className="flex items-center gap-1.5 text-xs text-gray-300 dark:text-gray-600">
                       <User className="w-3.5 h-3.5" />

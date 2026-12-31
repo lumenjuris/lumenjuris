@@ -31,6 +31,15 @@ userRouter.post("/verify-code", (req, res) => {
   relayToNode(req, res, "/user/verify-code");
 });
 
+// Invitation envoyée depuis le monitoring (personne pas encore connectée).
+userRouter.post("/invitation/verify", (req, res) => {
+  relayToNode(req, res, "/user/invitation/verify");
+});
+
+userRouter.post("/invitation/accept", (req, res) => {
+  relayToNode(req, res, "/user/invitation/accept");
+});
+
 userRouter.post("/auth/login", (req,res)=>{
     relayToNode(req,res, "/user/auth/login")
 });

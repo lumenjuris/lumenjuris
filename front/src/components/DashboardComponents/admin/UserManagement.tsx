@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, useMemo } from "react";
-import { Users, AlertCircle, ShieldCheck, Loader2, Check, Search, Ban, ShieldOff } from "lucide-react";
+import { Users, AlertCircle, ShieldCheck, Loader2, Check, Search, Ban, ShieldOff, UserPlus, Mail } from "lucide-react";
 import { fetchProxy } from "../../../utils/fetchProxy";
 import { useUserStore } from "../../../store/userStore";
 import { PlanName } from "../../../utils/planMapping";
+import { InviteUserForm, envoyerInvitation, type InvitationEnvoyee } from "./InviteUserForm";
 import { UserActivityPanel } from "../../MonitoringComponents/ActivitySection";
 
 type Role = "ADMIN" | "JURISTE" | "USER" | "LECTEUR";
@@ -25,7 +26,7 @@ const ROLE_LABEL: Record<Role, string> = {
   LECTEUR: "Lecteur (lecture seule)",
 };
 
-const USER_PLAN: Record<PlanName, string> = {
+export const USER_PLAN: Record<PlanName, string> = {
   Freemium: "Freemium",
   Betatesteur: "Betatesteur",
   Starter_mensuel: "Starter mensuel",
@@ -62,6 +63,9 @@ export function UserManagement() {
   const [savingPlanId, setSavingPlanId] = useState<number | null>(null);
   const [savedPlanId, setSavedPlanId] = useState<number | null>(null);
   const [banningId, setBanningId] = useState<number | null>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [invitation, setInvitation] = useState<InvitationEnvoyee | null>(null);
+  const [resendingId, setResendingId] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
 
@@ -133,6 +137,18 @@ export function UserManagement() {
     }
   }
 
+  // Compte pas encore activé : un nouveau lien remplace le précédent, la formule ne change pas.
+  async function resendInvitation(u: AdminUser) {
+    setResendingId(u.idUser); setError(""); setInvitation(null);
+    try {
+      setInvitation(await envoyerInvitation({ email: u.email }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Échec de l'envoi de l'invitation");
+    } finally {
+      setResendingId(null);
+    }
+  }
+
   async function toggleBan(u: AdminUser) {
     const newBanned = !u.isBanned;
     setBanningId(u.idUser); setError("");
@@ -163,10 +179,45 @@ export function UserManagement() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold text-ink tracking-tight">Gestion des utilisateurs</h1>
-        <p className="text-sm text-ink-muted mt-1">Attribuez les rôles, droits d'accès et gérez les suspensions.</p>
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <h1 className="text-2xl font-bold text-ink tracking-tight">Gestion des utilisateurs</h1>
+          <p className="text-sm text-ink-muted mt-1">Attribuez les rôles, droits d'accès et gérez les suspensions.</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => { setInviteOpen((v) => !v); setInvitation(null); }}
+          className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-brand text-white hover:opacity-90 transition-opacity"
+        >
+          <UserPlus className="w-4 h-4" /> Donner un accès
+        </button>
       </div>
+
+      {inviteOpen && (
+        <InviteUserForm
+          plans={USER_PLAN}
+          onCancel={() => setInviteOpen(false)}
+          onSent={(envoi) => { setInviteOpen(false); setInvitation(envoi); void load(); }}
+        />
+      )}
+
+      {invitation && (
+        <div
+          role="status"
+          className={`text-sm px-4 py-3 rounded-xl border ${
+            invitation.mailSent
+              ? "text-green-800 bg-green-50 border-green-200"
+              : "text-amber-800 bg-amber-50 border-amber-200"
+          }`}
+        >
+          <p>
+            {invitation.mailSent
+              ? `Invitation envoyée à ${invitation.email}. Le lien est valable 7 jours.`
+              : `L'accès de ${invitation.email} est prêt, mais l'email n'est pas parti. Envoyez-lui ce lien vous-même :`}
+          </p>
+          {!invitation.mailSent && <p className="mt-1 text-xs break-all select-all">{invitation.lien}</p>}
+        </div>
+      )}
 
       {/* Search */}
       <div className="relative max-w-sm">
@@ -270,6 +321,20 @@ export function UserManagement() {
                             )}
                           </p>
                           <p className="text-xs text-ink-muted truncate">{u.email}</p>
+                          {!u.isVerified && !u.isBanned && (
+                            <p className="text-[11px] text-amber-700 mt-0.5">
+                              Compte non activé ·{" "}
+                              <button
+                                type="button"
+                                disabled={resendingId === u.idUser}
+                                onClick={(e) => { e.stopPropagation(); void resendInvitation(u); }}
+                                className="inline-flex items-center gap-1 font-semibold underline underline-offset-2 disabled:opacity-50"
+                              >
+                                <Mail className="w-3 h-3" />
+                                {resendingId === u.idUser ? "Envoi…" : "Envoyer un lien d'accès"}
+                              </button>
+                            </p>
+                          )}
                         </div>
                       </div>
                     </td>

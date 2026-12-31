@@ -12,6 +12,10 @@ feedbackRouter.post("/", auth, (req,res)=>{
     relayToNode(req, res, "/feedback")
 });
 
+feedbackRouter.post("/note", auth, (req,res)=>{
+    relayToNode(req, res, "/feedback/note")
+});
+
 feedbackRouter.get("/", auth, (req,res)=>{
     relayToNode(req, res, "/feedback")
 });

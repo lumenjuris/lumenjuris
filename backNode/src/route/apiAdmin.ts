@@ -10,6 +10,8 @@ import { buildDayWindow, localDayKey } from "../utils/dayWindow.js"
 import { TVA_RATE } from "../infrastructure/pdf/invoicePDF.js"
 import { getUsdToEurRate, convertUsdToEur } from "../utils/currency.js"
 import { Subscription, FACTURE_ORIGIN_INCLUDE, getFactureUser, getFactureLabel } from "../services/classSubscription.js"
+import { attribuerPlan } from "../services/attributionPlan.js"
+import { Invitation } from "../services/classInvitation.js"
 import { Mailer } from "../infrastructure/mailer/classMailer.js"
 import { Plan, PlanName, PlanInterval } from "@prisma/client"
 import { ITEM_VENTE_LABELS } from "../utils/itemVente.js"
@@ -44,6 +46,35 @@ router.get("/users", authMiddleware, requireAdmin, async (_req: Request, res: Re
     } catch (err) {
         console.error("[admin] list users error:", err);
         return res.status(500).json({ success: false, message: "Erreur serveur." });
+    }
+})
+
+/** POST /admin/users/invite — ouvre un accès par adresse email et envoie le lien d'activation. */
+router.post("/users/invite", authMiddleware, requireAdmin, async (req: Request, res: Response) => {
+    try {
+        const { email, prenom, nom, plan } = req.body as Record<string, unknown>
+        const texte = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 100) : "")
+
+        if (typeof email !== "string" || email.length > 190 || !/^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(email.trim())) {
+            return res.status(400).json({ success: false, message: "Une adresse email valide est requise." })
+        }
+        if (plan !== undefined && (typeof plan !== "string" || !VALID_PLANS.has(plan))) {
+            return res.status(400).json({ success: false, message: "Formule invalide." })
+        }
+
+        const resultat = await new Invitation().inviter({
+            email: email.trim(),
+            prenom: texte(prenom),
+            nom: texte(nom),
+            ...(plan ? { plan: plan as PlanName } : {}),
+        })
+        if (!resultat.success) {
+            return res.status(resultat.status).json({ success: false, message: resultat.message })
+        }
+        return res.json({ success: true, data: { mailSent: resultat.mailSent, lien: resultat.lien } })
+    } catch (err) {
+        console.error("[admin] invite user error:", err);
+        return res.status(500).json({ success: false, message: "Erreur serveur." })
     }
 })
 
@@ -85,19 +116,6 @@ router.patch("/users/:idUser/plan", authMiddleware, requireAdmin, async (req: Re
         // Un administrateur peut changer son propre plan (démonstrations) : ses crédits
         // restent illimités quel que soit le plan (voir services/classCredit.ts).
 
-        // L'intervalle est porté par le nom du plan (ex: Starter_annuel). Les plans
-        // gratuits (Freemium, Betatesteur) n'existent qu'en mensuel. Sans ce couple
-        // name+interval, findFirst pouvait renvoyer le mauvais plan.
-        const interval = planName.endsWith("_annuel") ? PlanInterval.yearly : PlanInterval.monthly
-
-        const newPlan = await prisma.plan.findUnique({
-            where: { name_interval: { name: planName as PlanName, interval } },
-        });
-
-        if (!newPlan) {
-            return res.status(400).json({ success: false, message: "Le plan spécifié n'existe pas." })
-        }
-
         const targetUser = await prisma.user.findUnique({
             where: { idUser: targetId },
             include: { subscription: true },
@@ -107,59 +125,17 @@ router.patch("/users/:idUser/plan", authMiddleware, requireAdmin, async (req: Re
             return res.status(400).json({ success: false, message: "Utilisateur introuvable." })
         }
 
-        const now = new Date();
-        let expiresAt: Date;
-
-        if (planName === "Freemium") {
-            expiresAt = new Date("2099-12-31T23:59:59.999Z");
-        } else if(planName === "Betatesteur"){
-            const date = new Date();
-            date.setMonth(date.getMonth() + 2);
-            expiresAt = date;
-        } else if (interval === PlanInterval.yearly) {
-            expiresAt = new Date(new Date(now).setFullYear(now.getFullYear() + 1));
-        } else {
-            expiresAt = new Date(new Date(now).setMonth(now.getMonth() + 1));
-        }
-
         // Un abonnement payé chez Stripe continue d'être facturé : on ne touche donc
         // JAMAIS à stripeSubscriptionId / stripePriceId ici (les effacer rendrait
         // l'abonnement introuvable pour les webhooks de renouvellement). L'admin doit
         // annuler ou changer l'abonnement depuis Stripe.
         const hasStripeSubscription = Boolean(targetUser.subscription?.stripeSubscriptionId);
 
-        await prisma.$transaction([
-            prisma.subscription.upsert({
-                where: { userId: targetId },
-                create: {
-                    userId: targetId,
-                    planId: newPlan.idPlan,
-                    status: "ACTIVE",
-                    startAt: now,
-                    expiresAt,
-                    stripeSubscriptionId: null,
-                    stripePriceId: null,
-                },
-                update: {
-                    planId: newPlan.idPlan,
-                    status: "ACTIVE",
-                    startAt: now,
-                    expiresAt,
-                },
-            }),
-
-            prisma.userCredit.upsert({
-                where: { userId: targetId },
-                create: {
-                    userId: targetId,
-                    quotas: (newPlan.creditsIncluded ?? {}),
-                },
-                update: {
-                    quotas: (newPlan.creditsIncluded ?? {}),
-                },
-            }),
-        ]);
-
+        const attribution = await attribuerPlan(targetId, planName as PlanName);
+        if (!attribution) {
+            return res.status(400).json({ success: false, message: "Le plan spécifié n'existe pas." })
+        }
+        const { plan: newPlan, expiresAt } = attribution;
 
         // Si le plan a été mis comme Betatesteur on envoie un email de bienvenue.
         // Sans await : un échec d'envoi ne doit pas annuler le changement de plan.
